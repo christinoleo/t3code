@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The maestro dispatcher without a model. Each tick, per project: requeue in-progress issues no
 # live worker thread holds (a fresh worker each time, MAESTRO_RETRIES times; a claim it did not make,
-# or a worker its server or provider took down, costs no attempt), stop workers that stalled, start
+# or a worker its server or provider took down, costs no attempt), start
 # a maestro-reviewer thread per ready-for-review issue and a maestro-worker thread per frontier issue
 # while fewer than MAESTRO_MAX_WORKERS threads run across all listed projects, close finished epics,
 # and tell the project's master thread about needs-help, epic done, unblocked human tasks, a queue
@@ -13,7 +13,7 @@
 # Run it as a T3 Code daemon (Settings > Daemons, or `t3 daemon add`) with --loop; one per server.
 # Env: MAESTRO_MAX_WORKERS (8), MAESTRO_PROVIDER + MAESTRO_MODEL (else the project's default
 # model), MAESTRO_REVIEW_MODELS (space-separated `provider/model` or `model`; each review picks
-# one at random, else it runs on the builders' model), MAESTRO_STALL_MINUTES (60), MAESTRO_RETRIES (2),
+# one at random, else it runs on the builders' model), MAESTRO_RETRIES (2),
 # T3_BIN (else this server's own build, then `t3` on PATH).
 set -uo pipefail
 
@@ -69,7 +69,6 @@ if [ -n "${MAESTRO_PROVIDER:-}" ] && [ -n "${MAESTRO_MODEL:-}" ]; then
 elif [ -n "${MAESTRO_MODEL:-}" ]; then
   model_args=(--model "$MAESTRO_MODEL")
 fi
-stall_minutes="${MAESTRO_STALL_MINUTES:-60}"
 retries="${MAESTRO_RETRIES:-2}"
 # Workers in a row that die with their server or provider before the issue gets needs-help, so a
 # crash loop stops instead of starting workers forever.
@@ -154,7 +153,7 @@ tell_master() {
 # attempts after the first have failed; each failed attempt leaves one retry comment. A claim this
 # dispatcher did not make is dropped for free. So is a worker whose run ended cancelled or failed:
 # that is how the server records a run its restart or a provider process exit cut off, while a worker
-# that ends on its own completes, and `t3 thread stop` (a stall stop, or a person) interrupts.
+# that ends on its own completes, and `t3 thread stop` (a person) interrupts.
 requeue() {
   local name="$1" threads="$2" claimed n labels labelled comments facts ours report failed infra status age
   claimed="$(gh issue list --label in-progress --state open --limit 100 --json number,labels \
@@ -213,38 +212,6 @@ requeue() {
         log "$name #$n retried ($failed failed, $infra infrastructure deaths in a row)"
     fi
   done <<<"$claimed"
-}
-
-# A live worker whose issue, branch and PR have not moved for MAESTRO_STALL_MINUTES is stopped with a
-# retry comment; the next tick finds its issue orphaned and retries it.
-stop_stalls() {
-  local name="$1" live="$2" folder="$3" repo n labels last head branch prs age thread
-  repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || return 1
-  while read -r n labels; do
-    [ -n "$n" ] || continue
-    grep -qx "$n" <<<"$live" || continue
-    [[ ",$labels," == *",needs-help,"* ]] && continue
-    last="$(gh issue view "$n" --json updatedAt --jq .updatedAt)" || continue
-    # An integration epic's final review works on epic/<n>, not task/<n>.
-    head="task/$n"
-    [[ ",$labels," == *",integration,"* ]] && head="epic/$n"
-    branch="$(gh api "repos/$repo/branches/$head" --jq .commit.commit.committer.date 2>/dev/null)" || branch=""
-    prs="$(gh pr list --head "$head" --state all --json updatedAt --jq '.[].updatedAt' 2>/dev/null)" || prs=""
-    last="$(printf '%s\n' "$last" "$branch" "$prs" | grep . | sort | tail -n 1)"
-    age="$(jq -rn --arg t "$last" '(now - ($t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) | floor')" || continue
-    [ "$age" -ge $((stall_minutes * 60)) ] || continue
-    thread="$("${t3[@]}" thread list --project "$folder" --json | jq -r --argjson live "$live_statuses" --arg n "$n" '[.[]
-      | select(.title | startswith("mw-" + $n + " ")) | select(.status as $s | $live | index($s)) | .threadId] | first // empty')"
-    # Ended since the tick began (or the list failed): next tick's requeue sees an orphan.
-    [ -n "$thread" ] || continue
-    if "${t3[@]}" thread stop "$thread" --reason "maestro: no push, comment or label change for $stall_minutes minutes" >/dev/null; then
-      gh issue comment "$n" --body "maestro: retry: the worker made no push, comment or label change for $stall_minutes minutes, so the maestro stopped it." >/dev/null
-      log "$name #$n stopped as stalled"
-    else
-      needs_help "$n" "the worker made no push, comment or label change for $stall_minutes minutes, and the maestro could not stop its thread."
-    fi
-  done < <(gh issue list --label in-progress --state open --limit 100 --json number,labels \
-    --jq '.[] | "\(.number) \([.labels[].name] | join(","))"')
 }
 
 # The branch an issue's PR targets: epic/<e> when its nearest epic ancestor (a split part's parent is
@@ -535,10 +502,6 @@ tick() {
       cd "$folder" || exit 1
       requeue "$name" "${threads_of[$i]}"
     ) || why="requeue failed"
-    (
-      cd "$folder" || exit 1
-      stop_stalls "$name" "${lives[$i]}" "$folder"
-    ) || why="stall check failed"
     idle=false
     if started="$(cd "$folder" && dispatch "$folder" "$name" "${lives[$i]}" $((max - running)))"; then
       [ -z "${lives[$i]}" ] && [ "$started" -eq 0 ] && [ $((max - running)) -gt 0 ] && idle=true
