@@ -99,7 +99,7 @@ Agents repeat mistakes, and one review sees one case. Each repo keeps a single i
 
 1. For every problem steps 4 to 9 found and fixed, the live run's included, comment on the log: `maestro: caught <class>: <what was wrong, one line> (#<n>)`. Name the class in kebab case after the kind of mistake, not this instance. Read the log first and reuse an existing class name when it is the same kind.
 2. A problem inside a guard, lint or test that the factory itself added to prevent a mistake is not a new class. Fix it in this PR and log it under the class that guard was for.
-3. When a class you just logged reaches 2 catches, fix the class itself in this PR if you can do it inside the files this PR touches, or with one small local rule. Comment `maestro: fixed <class> in <PR url>` on the log. Otherwise leave it logged and file nothing: never open a ticket from the log. Hardening beyond one PR is a call for Leo, made from the epic's retro, so it never keeps the queue busy on its own.
+3. When a class you just logged reaches 2 catches, fix the class itself in this PR if you can do it inside the files this PR touches, or with one small local rule. Comment `maestro: fixed <class> in <PR url>` on the log. Otherwise leave it logged and file nothing: never open a ticket from the log. The epic's retro files a fix for each repeated class, so a review never keeps the queue busy on its own.
 
 ## Settle
 

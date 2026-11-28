@@ -915,17 +915,19 @@ Filed by the triage of [${task.key}](${task.url}).`,
       const retro = yield* step(
         "retro",
         { returns: Schema.Struct({ id: TaskId, key: Schema.String, url: Schema.String }) },
-        Effect.map(
-          deps.tasks.create(
-            {
-              scope: task.scope,
-              kind: "research",
-              title: `Retro: ${task.title}`,
-              body: `Use the \`retro\` skill on the integration epic ${task.key} (${task.url}), which just merged.`,
-            },
-            by,
+        Effect.flatMap(attemptsOf(deps.tasks, id), (attempts) =>
+          Effect.map(
+            deps.tasks.create(
+              {
+                scope: task.scope,
+                kind: "research",
+                title: `Retro: ${task.title}`,
+                body: `Use the \`retro\` skill on the integration epic ${task.key} (${task.url}), which just merged.\n\n${attempts}`,
+              },
+              by,
+            ),
+            (filed) => ({ id: filed.id, key: displayKey(filed), url: filed.url }),
           ),
-          (filed) => ({ id: filed.id, key: displayKey(filed), url: filed.url }),
         ),
       );
       for (let checks = 1; ; checks++) {
@@ -962,8 +964,9 @@ const digestOf = Effect.fnUntraced(function* (
   retro: TaskId,
 ) {
   const { children } = yield* tasks.relations(epic);
+  const retroTask = yield* tasks.get(retro);
   const sections: Array<string> = [];
-  for (const found of [yield* tasks.get(epic), ...children, yield* tasks.get(retro)]) {
+  for (const found of [yield* tasks.get(epic), ...children, retroTask]) {
     const decisions = (yield* wholeTimeline(tasks, found.id)).flatMap((entry) =>
       entry.type === "decision" ? [entry.decision] : [],
     );
@@ -978,10 +981,61 @@ const digestOf = Effect.fnUntraced(function* (
       ].join("\n"),
     );
   }
+  const filed = (yield* everyTask(tasks, retroTask.scope, TASK_LABEL.selfImprovement)).filter(
+    (found) =>
+      found.createdAt >= retroTask.createdAt &&
+      (retroTask.closedAt === null || found.createdAt <= retroTask.closedAt),
+  );
   return [
     "## Digest",
     sections.length === 0 ? "No agent made a call of its own." : sections.join("\n\n"),
+    "### Filed by the retro",
+    filed.length === 0
+      ? "Nothing."
+      : filed.map((found) => `- [${displayKey(found)}](${found.url}): ${found.title}`).join("\n"),
   ].join("\n\n");
+});
+
+const attemptsOf = Effect.fnUntraced(function* (tasks: FactoryTasks["Service"], epic: TaskId) {
+  const { children } = yield* tasks.relations(epic);
+  const lines: Array<string> = [];
+  for (const found of [...children, yield* tasks.get(epic)]) {
+    for (const entry of yield* wholeTimeline(tasks, found.id)) {
+      if (entry.type !== "attempt") continue;
+      lines.push(
+        [
+          `- ${displayKey(found)} ${entry.phase}: ${entry.outcome}`,
+          entry.failure === null ? "" : ` (${entry.failure})`,
+          `, ${entry.startedAt ?? "?"} to ${entry.at}`,
+          `, server ${entry.version?.server ?? "?"}, skills ${entry.version?.skills ?? "?"}`,
+          entry.thread === null ? "" : `, thread ${entry.thread.threadId}`,
+        ].join(""),
+      );
+    }
+  }
+  return ["## Attempts", lines.length === 0 ? "None." : lines.join("\n")].join("\n\n");
+});
+
+const everyTask = Effect.fnUntraced(function* (
+  tasks: FactoryTasks["Service"],
+  scope: string,
+  label: string,
+) {
+  const found: Array<Task> = [];
+  let cursor: string | undefined;
+  do {
+    const page = yield* tasks.list({
+      scope,
+      state: "all",
+      labels: [label],
+      sort: "created",
+      limit: 100,
+      cursor,
+    });
+    found.unshift(...page.items.toReversed());
+    cursor = page.next ?? undefined;
+  } while (cursor !== undefined);
+  return found;
 });
 
 const wholeTimeline = Effect.fnUntraced(function* (tasks: FactoryTasks["Service"], id: TaskId) {
