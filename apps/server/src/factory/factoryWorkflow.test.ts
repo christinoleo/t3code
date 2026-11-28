@@ -1160,30 +1160,44 @@ it.effect("Leo's issue comment answers Needs you, even on an issue that refuses 
   }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
-it.effect("a link made on the tracker between mirrored issues blocks the task and stays", () =>
-  Effect.gen(function* () {
-    const tasks = yield* FactoryTasks.FactoryTasks;
-    const settings = yield* Ref.make(ON_AT_NINE);
-    const blocker = issue("8", labelledAt("2026-11-28T09:10:00.000Z"));
-    const blocked = issue("9", { ...labelledAt("2026-11-28T09:20:00.000Z"), blockedBy: ["8"] });
-    // Listed blocked first, so the link is found from the blocker's side.
-    const github = fakeTracker([blocked, blocker]);
+it.effect(
+  "a tracker link between mirrored issues blocks the task; one closing a loop is undone",
+  () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(ON_AT_NINE);
+      const blocker = issue("8", labelledAt("2026-11-28T09:10:00.000Z"));
+      const blocked = issue("9", { ...labelledAt("2026-11-28T09:20:00.000Z"), blockedBy: ["8"] });
+      // Listed blocked first, so the link is found from the blocker's side.
+      const github = fakeTracker([blocked, blocker]);
 
-    yield* runFactory(
-      depsOver(tasks, settings, [], undefined, github.issues),
-      Effect.andThen(tick(0), tick(1)),
-      { agents: scripted(() => "never") },
-    );
+      yield* runFactory(
+        depsOver(tasks, settings, [], undefined, github.issues),
+        Effect.gen(function* () {
+          yield* tick(0);
+          yield* tick(1);
+          blocker.blockedBy = ["9"];
+          blocker.updatedAt = github.later();
+          blocker.comments.push({ body: "Leo's answer", createdAt: blocker.updatedAt });
+          yield* tick(2);
+        }),
+        { agents: scripted(() => "never") },
+      );
 
-    const first = yield* tasks.byKey("alpha", 1);
-    const second = yield* tasks.byKey("alpha", 2);
-    const [waiting, free] = first.external?.ref.key === "9" ? [first, second] : [second, first];
-    expect((yield* tasks.relations(waiting.id)).blockedBy.map((task) => task.id)).toEqual([
-      free.id,
-    ]);
-    expect(waiting.state).toBe("ready");
-    expect(blocked.blockedBy).toEqual(["8"]);
-  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+      const first = yield* tasks.byKey("alpha", 1);
+      const second = yield* tasks.byKey("alpha", 2);
+      const [waiting, free] = first.external?.ref.key === "9" ? [first, second] : [second, first];
+      expect((yield* tasks.relations(waiting.id)).blockedBy.map((task) => task.id)).toEqual([
+        free.id,
+      ]);
+      expect(waiting.state).toBe("ready");
+      expect(blocked.blockedBy).toEqual(["8"]);
+      expect(blocker.blockedBy).toEqual([]);
+      const { entries } = yield* tasks.timeline(free.id);
+      expect(entries.flatMap((entry) => (entry.type === "comment" ? [entry.body] : []))).toEqual([
+        "Leo's answer",
+      ]);
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
 it.effect(
@@ -1400,6 +1414,72 @@ it.effect(
       expect(branches).toEqual([`main>${outerBranch}`, `${outerBranch}>${innerBranch}`]);
       expect(started[0]?.prompt).toContain(`Base branch: ${innerBranch}`);
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect("a task dropped while its run builds settles that run's threads", () =>
+  Effect.gen(function* () {
+    const { tasks, settings, task } = yield* placementTask;
+    const droppingAtAsk: FactoryTasks.FactoryTasks["Service"] = {
+      ...tasks,
+      transition: (id, to, by, reason, generation) =>
+        to === "needs-you"
+          ? Effect.andThen(
+              tasks.transition(id, "dropped", PERSON, "Not now."),
+              tasks.transition(id, to, by, reason, generation),
+            )
+          : tasks.transition(id, to, by, reason, generation),
+    };
+    const settled: Array<AgentThread> = [];
+
+    yield* runFactory(
+      depsOver(droppingAtAsk, settings, settled),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        yield* workflows.waitFor((yield* taskRun).runId, (run) => run.status === "skipped");
+      }),
+      { agents: scripted(() => GAVE_UP) },
+    );
+
+    expect((yield* tasks.get(task.id)).state).toBe("dropped");
+    expect(settled.map((thread) => thread.threadId)).toEqual(["thread-build/1", "thread-build/2"]);
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect("a task dropped and revived just as its old run moves it goes to a fresh run", () =>
+  Effect.gen(function* () {
+    const { tasks, settings, task } = yield* placementTask;
+    let raced = false;
+    const racing: FactoryTasks.FactoryTasks["Service"] = {
+      ...tasks,
+      transition: (id, to, by, reason, generation) => {
+        if (raced || to !== "building") return tasks.transition(id, to, by, reason, generation);
+        raced = true;
+        return Effect.andThen(
+          Effect.andThen(
+            tasks.transition(id, "dropped", PERSON, "Not now."),
+            tasks.transition(id, "ready", PERSON, "Now."),
+          ),
+          tasks.transition(id, to, by, reason, generation),
+        );
+      },
+    };
+
+    const runs = yield* runFactory(
+      depsOver(racing, settings),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        yield* workflows.waitFor((yield* taskRun).runId, (run) => run.status === "skipped");
+        yield* startedBy(yield* tickAt(1));
+        return (yield* workflows.list()).filter((run) => run.workflow === "factory-task").length;
+      }),
+      { agents: scripted(() => "never") },
+    );
+
+    expect(runs).toBe(2);
+    expect((yield* tasks.get(task.id)).generation).toBe(1);
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
 const placementTask = Effect.gen(function* () {

@@ -234,7 +234,22 @@ const taskWorkflow = (deps: FactoryDeps) =>
       // A task dropped or revived since this run started is no longer this run's to move or merge.
       const ours = (found: Task) =>
         found.generation === payload.generation && found.state !== "dropped";
-      const superseded = () => skip(`${task.key} was dropped or revived since this run started.`);
+      const threads: Array<AgentThread> = [];
+      let settled = false;
+      const settleThreads = Effect.suspend(() => {
+        if (settled) return Effect.void;
+        settled = true;
+        return step(
+          "settle",
+          { returns: Schema.Void },
+          Effect.forEach(threads, deps.settle, { discard: true }),
+        );
+      });
+      const superseded = () =>
+        Effect.andThen(
+          settleThreads,
+          skip(`${task.key} was dropped or revived since this run started.`),
+        );
       let moves = 0;
       let state: TaskState = "ready";
       const move = (to: TaskState, reason?: string) =>
@@ -244,7 +259,16 @@ const taskWorkflow = (deps: FactoryDeps) =>
             { returns: Schema.Boolean },
             Effect.flatMap(deps.tasks.get(id), (found) =>
               ours(found)
-                ? Effect.as(deps.tasks.transition(id, to, by, reason), true)
+                ? deps.tasks.transition(id, to, by, reason, payload.generation).pipe(
+                    Effect.as(true),
+                    // Dropped or revived between the read and the move.
+                    Effect.catchTags({
+                      TaskTransitionError: (refused) =>
+                        Effect.flatMap(deps.tasks.get(id), (now) =>
+                          ours(now) ? Effect.fail(refused) : Effect.succeed(false),
+                        ),
+                    }),
+                  )
                 : Effect.succeed(false),
             ),
           ),
@@ -288,12 +312,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
       });
 
-      const threads: Array<AgentThread> = [];
-      const settleThreads = step(
-        "settle",
-        { returns: Schema.Void },
-        Effect.suspend(() => Effect.forEach(threads, deps.settle, { discard: true })),
-      );
       const drop = Effect.fnUntraced(function* (reason: string, outcome: string) {
         yield* move("dropped", reason);
         yield* settleThreads;

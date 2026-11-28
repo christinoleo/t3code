@@ -312,11 +312,20 @@ const importLinks = Effect.fnUntraced(function* (
     blockedBy.length !== before.length || blockedBy.some((id) => !before.includes(id));
   const parentMoved = parent !== undefined && parent !== (stored.parent?.id ?? null);
   if (blockersMoved || parentMoved) {
-    yield* tasks.update(
-      task.id,
-      { ...(blockersMoved ? { blockedBy } : {}), ...(parentMoved ? { parent } : {}) },
-      { kind: "tracker", url: task.external.url },
-    );
+    // A link the store refuses, such as one closing a loop, is agreed as absent, so the next
+    // send takes it off the tracker instead of this read failing every tick.
+    yield* tasks
+      .update(
+        task.id,
+        { ...(blockersMoved ? { blockedBy } : {}), ...(parentMoved ? { parent } : {}) },
+        { kind: "tracker", url: task.external.url },
+      )
+      .pipe(
+        Effect.catchTags({
+          TaskInvalidError: (refused) =>
+            Effect.logWarning("factory refused a tracker link", { task: task.id, refused }),
+        }),
+      );
   }
   yield* entry.set(shown);
 });
@@ -331,7 +340,12 @@ const relationsToWrite = Effect.fnUntraced(function* (
   if (current === undefined) return undefined;
   const tasksByKey = sameTrackerTasks(task.external.ref, mirrored);
   const last = Option.getOrElse(yield* linksOf(task).get, () => NO_LINKS);
-  const { links } = yield* storedLinks(tasks, task);
+  const stored = (yield* storedLinks(tasks, task)).links;
+  // A task of another project can't be named on this project's tracker.
+  const links: Links = {
+    parent: stored.parent !== null && tasksByKey.has(stored.parent) ? stored.parent : null,
+    blockedBy: stored.blockedBy.filter((key) => tasksByKey.has(key)),
+  };
   const refOf = (key: string): IssueRelationRef => {
     const found = tasksByKey.get(key)!.external.ref;
     return { scope: found.scope, key: found.key };

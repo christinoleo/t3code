@@ -213,7 +213,7 @@ describe("TaskTracker", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("refuses a relation that names no task, the task itself, or makes a loop", () =>
+  it.effect("refuses a relation that names no task, the task itself, or makes a wait loop", () =>
     Effect.gen(function* () {
       const { api } = yield* tracker;
       for (const title of ["One", "Two", "Three"]) {
@@ -247,6 +247,10 @@ describe("TaskTracker", () => {
       for (const relations of [{ parent: { key: "3" } }, { blockedBy: [{ key: "3" }] }]) {
         expect(yield* refused("1", relations)).toMatchObject({ reason: "failed" });
       }
+      // Two waits on its blocker 1, so 1 can't become an epic that waits on its child Two.
+      expect(
+        yield* Effect.flip(api.update!({ ...target("alpha", "1"), labels: ["integration"] })),
+      ).toMatchObject({ reason: "failed" });
     }).pipe(Effect.provide(layer)),
   );
 

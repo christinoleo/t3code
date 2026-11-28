@@ -202,11 +202,13 @@ export class FactoryTasks extends Context.Service<
     readonly update: (id: TaskId, patch: TaskPatch, by: Actor) => Effect.Effect<Task, TaskError>;
     readonly comment: (id: TaskId, body: string, by: Actor) => Effect.Effect<TaskEntry, TaskError>;
     /** The lifecycle's only gate: refuses a move the table forbids for this actor. */
+    /** With `generation`, refuses a task that was revived into a later one since. */
     readonly transition: (
       id: TaskId,
       to: TaskState,
       by: Actor,
       reason?: string,
+      generation?: number,
     ) => Effect.Effect<Task, TaskTransitionError | TaskNotFoundError | TaskStoreError>;
     readonly record: (
       id: TaskId,
@@ -453,6 +455,33 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /**
+   * Refuses a write after which the task waits on itself, counting an integration parent's wait
+   * on its children, which no blocker edge records.
+   */
+  const refuseWaitLoop = Effect.fn("FactoryTasks.refuseWaitLoop")(function* (id: TaskId) {
+    const loops = yield* sql`
+      WITH RECURSIVE waits(id) AS (
+        SELECT blocker_id FROM factory_task_edges WHERE task_id = ${id} AND blocker_id IS NOT NULL
+        UNION SELECT c.id FROM factory_tasks c JOIN factory_tasks p ON c.parent_id = p.id
+          WHERE p.id = ${id}
+            AND EXISTS (SELECT 1 FROM json_each(p.labels_json) WHERE value = ${TASK_LABEL.integration})
+        UNION SELECT e.blocker_id FROM factory_task_edges e JOIN waits w ON e.task_id = w.id
+          WHERE e.blocker_id IS NOT NULL
+        UNION SELECT c.id FROM factory_tasks c JOIN waits w ON c.parent_id = w.id
+          JOIN factory_tasks p ON p.id = w.id
+          WHERE EXISTS (SELECT 1 FROM json_each(p.labels_json) WHERE value = ${TASK_LABEL.integration})
+      )
+      SELECT 1 FROM waits WHERE id = ${id}
+    `.pipe(failed("update"));
+    if (loops.length > 0) {
+      return yield* new TaskInvalidError({
+        detail:
+          "This would make the task wait on itself: an integration epic waits on its children, so none of them can be blocked by it.",
+      });
+    }
+  });
+
   /** Refuses a blocker that is the task itself or waits on it: neither could ever start. */
   const setBlockers = Effect.fn("FactoryTasks.setBlockers")(function* (
     id: TaskId,
@@ -536,6 +565,7 @@ const make = Effect.gen(function* () {
           `.pipe(failed("create"));
           const id = TaskId.make(row!.id);
           if (draft.blockedBy !== undefined) yield* setBlockers(id, draft.blockedBy);
+          yield* refuseWaitLoop(id);
           return yield* find(id);
         }),
       );
@@ -610,6 +640,7 @@ const make = Effect.gen(function* () {
           `.pipe(failed("update"));
           if (patch.parent !== undefined) yield* setParent(id, patch.parent);
           if (patch.blockedBy !== undefined) yield* setBlockers(id, patch.blockedBy);
+          yield* refuseWaitLoop(id);
           yield* touch(id, at).pipe(failed("update"));
           return yield* find(id);
         }),
@@ -643,12 +674,18 @@ const make = Effect.gen(function* () {
   });
 
   const transition: FactoryTasks["Service"]["transition"] = Effect.fn("FactoryTasks.transition")(
-    function* (id, to, by, reason) {
+    function* (id, to, by, reason, generation) {
       const at = yield* now;
       return yield* locked(
         "transition",
         Effect.gen(function* () {
           const task = yield* find(id);
+          if (generation !== undefined && task.generation !== generation) {
+            return yield* new TaskTransitionError({
+              task: String(id),
+              detail: `It was revived into generation ${task.generation}.`,
+            });
+          }
           // Asked again for where it already is, the move is done: a retried step changes nothing.
           if (task.state === to) return task;
           const refused = refusal(task.state, to, by);
