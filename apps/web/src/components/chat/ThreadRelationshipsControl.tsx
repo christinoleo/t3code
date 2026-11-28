@@ -87,7 +87,6 @@ import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
-import { ThreadFactorySection } from "../factory/ThreadFactorySection";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 
@@ -1137,9 +1136,6 @@ export function ThreadRelationshipsPanel(props: {
             </ThreadLineageGroup>
           ))}
         </ThreadDetailsSection>
-      ) : null}
-      {props.showLineage ? (
-        <ThreadFactorySection environmentId={props.environmentId} threadId={props.threadId} />
       ) : null}
       {sideChatsVisible ? (
         <ThreadDetailsSection
