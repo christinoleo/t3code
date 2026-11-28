@@ -1269,6 +1269,8 @@ it.effect(
         },
       });
       const branches: Array<string> = [];
+      let retroBody = "";
+      let filed: FactoryTasks.Task | undefined;
 
       yield* runFactory(
         depsOver(tasks, settings, [], undefined, undefined, ({ branch, from }) =>
@@ -1298,6 +1300,16 @@ it.effect(
             by: retroRun,
             decision: decided("Mode skill says to split by layer"),
           });
+          retroBody = retro.body;
+          filed = yield* tasks.create(
+            {
+              scope: alpha,
+              title: "Lint the epic-branch base",
+              body: "",
+              labels: [TASK_LABEL.selfImprovement, TASK_LABEL.approval],
+            },
+            { kind: "agent", threadId: "retro-thread" },
+          );
           yield* tasks.transition(retro.id, "building", retroRun);
           yield* tasks.transition(retro.id, "done", retroRun);
           yield* workflows.waitFor(
@@ -1335,9 +1347,14 @@ it.effect(
           `${FactoryTasks.displayKey(child)} reviewed`,
         ]),
         "Mode skill says to split by layer",
+        `[${FactoryTasks.displayKey(filed!)}](${filed!.url}): Lint the epic-branch base`,
       ]) {
         expect(digest?.type === "comment" ? digest.body : "").toContain(what);
       }
+      for (const found of [...children, epic]) {
+        expect(retroBody).toContain(`- ${FactoryTasks.displayKey(found)} build: succeeded, `);
+      }
+      expect(retroBody).toContain(`server ${VERSION.server}, skills ${VERSION.skills}`);
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 

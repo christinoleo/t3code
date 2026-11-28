@@ -58,6 +58,8 @@ export const TASK_LABEL = {
   approval: "needs-approval",
   triage: "triage",
   untrusted: "untrusted",
+  /** Filed by an epic's retro. */
+  selfImprovement: "self-improvement",
 } as const;
 
 /** A call a worker made on its own, kept on the task for audit. */

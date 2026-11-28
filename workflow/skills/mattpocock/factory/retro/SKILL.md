@@ -21,14 +21,45 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **No-ops**: look for instructions in steering files that don't modify the agent's behavior. _Use when_ the steering files are large and unwieldy.
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 
-4. Present these candidates to the user, in order of severity. When the factory runs you, there is no user to present to: file each candidate as a task with `create_issue` on the project's `t3` tracker (a build task, or a `kind/task` for one only Leo can do), and report the list through `t3_submit_output` as your brief asks.
+4. Present these candidates to the user, in order of severity. When the factory runs you, there is no user to present to: file them as [Run by the factory](#run-by-the-factory) says, and report the list through `t3_submit_output` as your brief asks.
 
 ## Run by the factory
 
-When the factory files your retro after an integration epic merges, the session is that epic's threads and its children's: find them from each task's linked threads with `read_issue`.
+When the factory files your retro after an integration epic merges, there is no user to ask. Read:
 
-- File the candidates as step 4 says, but give hardening that doesn't fit in one PR the `needs-approval` label. It then waits for Leo to remove the label instead of keeping the queue busy on its own.
-- Then run `automate-me`, and report what it changed in the mode skill as one of your `decisions`. The epic's digest lists your decisions, which is how Leo hears of it.
+- the epic's threads and its children's, found from each task's linked threads with `read_issue`;
+- the reviewer's `maestro: mistake log` issue, labelled `mistake-log`, and each `maestro: caught` and `maestro: fixed` comment on it;
+- the `## Attempts` list in your task's body: each attempt's phase, outcome, start and end, and the server and skills version that ran it.
+
+Judge them with the `review-change`, `verify` and `principles` skills. There is no score to compute.
+
+File each improvement with `create_issue` on the project's `t3` tracker, labelled `self-improvement`: a build task, which stays Ready for the queue to build through the normal build and review, or a `kind/task` for one only Leo can do. The epic's digest lists every task you file with that label.
+
+### A repeated mistake
+
+When a mistake class in the log has 2 catches or more, no `maestro: fixed` comment since its last catch, and no `self-improvement` task already filed for it since that catch, file one task for it. Its body names the class and its catches, and carries this ladder:
+
+> Take the first step that works:
+>
+> 1. Make the mistake impossible: a type, a required argument or a shared helper.
+> 2. Add a lint whose message says what to write instead.
+> 3. Add one test at the lowest layer, shown failing on main without the fix.
+> 4. Otherwise add nothing, and keep logging the class.
+>
+> When a step lands, comment `maestro: fixed <class> in <PR url>` on the mistake log. Do not add a written rule to `CLAUDE.md` or `AGENTS.md`. Name the class in the guard you add (the type's or helper's doc comment, the lint's message, the test's title), so a later retro can find and prune it.
+
+### Pruning
+
+When anything below qualifies, file one task, labelled `self-improvement`, to delete:
+
+- each guard whose class has no `maestro: caught` comment in the last 3 merged epics;
+- each lint that is suppressed in the code more often than the fixes it led to.
+
+Name each guard, its class, and the last catch. Deleting a test or lint loosens a check, so its reviewer takes it to Needs you; say so in the body.
+
+### Then
+
+Run `automate-me`, and report what it changed in the mode skill as one of your `decisions`. The epic's digest lists your decisions, which is how Leo hears of it.
 
 ## Reference
 
