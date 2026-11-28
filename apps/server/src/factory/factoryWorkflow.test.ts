@@ -1440,6 +1440,36 @@ it.effect("a worker goes to the least busy machine with the project and a ready 
   }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
+it.effect("a research ticket stays on the task store's own server, however idle a peer is", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+    yield* tasks.create(
+      { scope: ProjectId.make("alpha"), kind: "research", title: "Look it up", body: "" },
+      PERSON,
+    );
+    const started: Array<Started> = [];
+    const machines = reported(() => [
+      [undefined, report(0.9, ["alpha"])],
+      ["env-worker", report(0, ["alpha-there"])],
+    ]);
+
+    yield* runFactory(
+      depsOver(tasks, settings, [], undefined, undefined, undefined, { machines }),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        yield* workflows.waitFor((yield* taskRun).runId, () => started.length === 1);
+      }),
+      { agents: scripted(() => "never", started) },
+    );
+
+    expect(started.map((input) => [input.environment, input.project])).toEqual([
+      [undefined, "alpha"],
+    ]);
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
 it.effect("a burst of workers spreads across machines as each start shows in the load", () =>
   Effect.gen(function* () {
     const { tasks, settings } = yield* placementTask;

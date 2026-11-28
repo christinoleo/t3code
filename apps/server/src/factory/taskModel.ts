@@ -15,7 +15,7 @@ export const OPEN_STATES = TaskState.literals.filter(isOpen);
 
 /**
  * The kinds the factory starts a run for. A grilling, prototype or task ticket may get a thread
- * primed for Leo rather than running alone (#85 Q3).
+ * primed for Leo rather than running alone.
  */
 export const DISPATCHED_KINDS = [
   "build",

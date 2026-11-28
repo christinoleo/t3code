@@ -336,6 +336,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
       const place = Effect.fnUntraced(function* (
         provider: string | null,
         exclude: ReadonlyArray<string>,
+        hereOnly: boolean,
       ) {
         // A provider reads as not ready until its first check after a restart, here or on a
         // peer, so `none` gets a second look a minute later before it asks.
@@ -367,7 +368,9 @@ const taskWorkflow = (deps: FactoryDeps) =>
                   const now = yield* Clock.currentTimeMillis;
                   if (Option.isNone(machines)) return { _tag: "full" } as const;
                   const chosen = choosePlacement(
-                    machines.value,
+                    hereOnly
+                      ? machines.value.filter((machine) => machine.environment === undefined)
+                      : machines.value,
                     { project: task.scope, provider, exclude },
                     now,
                   );
@@ -400,7 +403,12 @@ const taskWorkflow = (deps: FactoryDeps) =>
         let exclude: ReadonlyArray<string> = [];
         while (true) {
           yield* enter(kind === "review" || kind === "final-review" ? "reviewing" : "building");
-          const placed = yield* place(provider, exclude);
+          // These skills write to the task store, which issue tools reach only on its own server.
+          const placed = yield* place(
+            provider,
+            exclude,
+            kind === "research" || kind === "session" || kind === "triage",
+          );
           if (placed._tag === "none") {
             facts = { ...given, ...(yield* needsYou(placed.why, pullRequest)) };
             continue;
@@ -546,16 +554,17 @@ const taskWorkflow = (deps: FactoryDeps) =>
 
       const build = Effect.fnUntraced(function* () {
         yield* ensureBranches();
-        const reviewer = yield* step(
-          "reviewer",
-          { returns: Schema.NullOr(Schema.Int) },
-          settings.reviewers.length === 0
-            ? Effect.succeed(null)
-            : Random.nextIntBetween(0, settings.reviewers.length, { halfOpen: true }),
-        );
-        const reviewModel = reviewer === null ? undefined : settings.reviewers[reviewer];
-        const review = (pullRequest: string, given: Facts) =>
-          Effect.map(
+        let reviews = 0;
+        const review = Effect.fnUntraced(function* (pullRequest: string, given: Facts) {
+          const reviewer = yield* step(
+            `reviewer/${++reviews}`,
+            { returns: Schema.NullOr(Schema.Int) },
+            settings.reviewers.length === 0
+              ? Effect.succeed(null)
+              : Random.nextIntBetween(0, settings.reviewers.length, { halfOpen: true }),
+          );
+          const reviewModel = reviewer === null ? undefined : settings.reviewers[reviewer];
+          return yield* Effect.map(
             phase(
               task.integration ? "final-review" : "review",
               budgets.review,
@@ -580,6 +589,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             ),
             (done) => done.report,
           );
+        });
 
         let waits = 0;
         const checks = (pullRequest: { readonly project: string; readonly url: string }) =>
