@@ -21,7 +21,14 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **No-ops**: look for instructions in steering files that don't modify the agent's behavior. _Use when_ the steering files are large and unwieldy.
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 
-4. Present these candidates to the user, in order of severity.
+4. Present these candidates to the user, in order of severity. When the factory runs you, there is no user to present to: file each candidate as a task with `create_issue` on the project's `t3` tracker (a build task, or a `kind/task` for one only Leo can do), and report the list through `t3_submit_output` as your brief asks.
+
+## Run by the factory
+
+When the factory files your retro after an integration epic merges, the session is that epic's threads and its children's: find them from each task's linked threads with `read_issue`.
+
+- File the candidates as step 4 says, but give hardening that doesn't fit in one PR the `needs-approval` label. It then waits for Leo to remove the label instead of keeping the queue busy on its own.
+- Then run `automate-me`, and report what it changed in the mode skill as one of your `decisions`. The epic's digest lists your decisions, which is how Leo hears of it.
 
 ## Reference
 

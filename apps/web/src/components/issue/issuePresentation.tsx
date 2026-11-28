@@ -1,4 +1,4 @@
-import type { IssueState, IssueTrackerKind } from "@t3tools/contracts";
+import { type IssueState, type IssueTrackerKind, TASK_TRACKER_KIND } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
 
@@ -15,6 +15,7 @@ export const IssueGlyph = { issue: CircleDotIcon } as const;
 const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
   linear: { providerName: "Linear", Icon: LinearIcon },
   jira: { providerName: "Jira", Icon: JiraIcon },
+  [TASK_TRACKER_KIND]: { providerName: "T3 tasks", Icon: TicketIcon },
 };
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */

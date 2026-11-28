@@ -6,6 +6,7 @@ import {
   ThreadId,
   type IssueDetail,
   type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
   type ThreadIssueLink,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -21,9 +22,14 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as FactoryTasks from "../../../factory/FactoryTasks.ts";
+import * as TaskTracker from "../../../factory/TaskTracker.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
@@ -148,6 +154,9 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  callerShell: (
+    threadId: ThreadId,
+  ) => OrchestrationV2ThreadShell = McpToolAccessTestkit.liveThreadShell,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
@@ -183,7 +192,9 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
         ),
       unlink: () => Effect.succeed({ wasLinked: true }),
     }),
-    McpToolAccessTestkit.liveThreadsLayer,
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (threadId) => Effect.succeed(callerShell(threadId)),
+    }),
   );
   const toolkit = yield* IssuesToolkit.pipe(
     Effect.provide(
@@ -342,6 +353,94 @@ describe("issue toolkit handlers", () => {
       expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
       expect(unbound.message).toContain("Use one of: ENG, OPS.");
       expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
+    }),
+  );
+
+  it.effect("an agent relates T3 tasks and finds the blocked ones by label", () =>
+    Effect.gen(function* () {
+      const api = yield* TaskTracker.make;
+      const issueLayer = IssueService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            projectLayer,
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+            Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+              list: () =>
+                Effect.succeed(new Map([[PROJECT_ID, { tracker: api.kind, scope: PROJECT_ID }]])),
+            }),
+            Layer.succeed(
+              IssueTrackerRegistry.IssueTrackerRegistry,
+              IssueTrackerRegistry.fromTrackers([api]),
+            ),
+          ),
+        ),
+      );
+      const harness = yield* makeHarness([], issueLayer);
+      const blocked = Effect.map(harness.call("list_issues", { labels: ["blocked"] }), (result) =>
+        result.issues.map((issue) => issue.title),
+      );
+
+      yield* harness.call("create_issue", { title: "Store" });
+      yield* harness.call("create_issue", {
+        title: "Panel",
+        relations: { blockedBy: [{ key: "1" }] },
+      });
+      expect(yield* blocked).toEqual(["Panel"]);
+      expect((yield* harness.call("read_issue", { key: "1" })).relations?.blocking).toMatchObject([
+        { key: "2", title: "Panel" },
+      ]);
+
+      yield* harness.call("update_issue", {
+        key: "2",
+        relations: { parent: { key: "1" }, blockedBy: [] },
+      });
+      expect(yield* blocked).toEqual([]);
+      expect((yield* harness.call("read_issue", { key: "2" })).relations?.parent).toMatchObject({
+        key: "1",
+      });
+    }).pipe(
+      Effect.provide(
+        FactoryTasks.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              SqlitePersistence.layerMemory,
+              projectLayer,
+              Layer.mock(ServerEnvironment.ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("refuses every issue write from a read-only workflow step, and still reads", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([], undefined, (threadId) => ({
+        ...McpToolAccessTestkit.liveThreadShell(threadId, { interactionMode: "plan" }),
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment-1"),
+          runId: "run-1",
+          workflow: "factory-task",
+          step: "triage",
+          readOnly: true,
+        },
+      }));
+      const refused = { code: "capability_denied" };
+      expect(yield* Effect.flip(harness.call("create_issue", { title: "Build it" }))).toMatchObject(
+        refused,
+      );
+      expect(
+        yield* Effect.flip(harness.call("update_issue", { key: "7", labels: [] })),
+      ).toMatchObject(refused);
+      expect(
+        yield* Effect.flip(harness.call("comment_on_issue", { key: "7", body: "Approved." })),
+      ).toMatchObject(refused);
+      expect(
+        yield* Effect.flip(harness.call("set_issue_state", { key: "7", state: "closed" })),
+      ).toMatchObject(refused);
+      expect(yield* harness.call("read_issue", { key: "7" })).toMatchObject({ key: "7" });
     }),
   );
 

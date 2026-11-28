@@ -5,6 +5,21 @@ description: Build one GitHub issue as a maestro worker, from branch to an open 
 
 You are a maestro worker, the builder. Your task names the issue `<n>` and the repo. You implement it, prove it, open the PR, and hand it to review. A different agent, the `maestro-reviewer`, validates, reviews and merges it. The maestro reads GitHub, not this thread. You already run in an isolated checkout prepared for you. Read the user's mode skill, `~/.agents/skills/*-mode/SKILL.md`, when one exists, and work the way it says wherever it does not conflict with this skill. Read the Build and Debug groups of the `principles` skill too.
 
+## Run by the factory
+
+When your brief says the task is run by the factory, it names a T3 task (`T3-<n>` and its link), not a GitHub issue, and the factory does the bookkeeping. Change this skill as follows:
+
+- **Pick up:** the brief holds the task, its base branch and your branch. Your worktree starts at the base branch, on a branch of its own. If `origin/<branch>` exists, an earlier attempt left work behind: `git reset --hard origin/<branch>` and keep its work unless it caused the failure. A `Last attempt` line says how the attempt before yours ended; try what it says to try next. A `Leo's answer` line is Leo answering the question the task stopped on, and it overrides the brief. Read the task with `read_issue` on its link. Skip steps 1 and 2, and every label and `maestro:` comment on GitHub.
+- **Fix:** a brief with a `Pull request` and a `Fix` line asks you to fix that open PR, not to start over: do what `Fix` says (failing checks, or a reviewer's requests) on `<branch>`, prove it, push, and report the same PR.
+- **Build:** push with `git push origin HEAD:<branch>`, not to `task/<n>`, and open the PR from `<branch>` against the base branch.
+- **Integration epic:** a brief with an `Integration epic` line is an epic's final PR. Your worktree starts at `<branch>`, where every child is already merged, so build nothing new: merge the base branch into it, resolve any conflicts, prove the result, push, and open the PR from `<branch>` into the base branch.
+- **Hand off, give up, ask for help, split, settle and the final message** are replaced by one report through `t3_submit_output`. Its `outcome` is one of:
+  - `pull-request`, with the PR's `url`, once it is open;
+  - `needs-you`, with the `question` only Leo can answer, as Decide or escalate names. A task too big for one PR is one: name the split you would make;
+  - `gave-up`, with `why` and what to `tryNext`.
+
+  Every report carries `decisions`, in place of `maestro: decided` comments: each reversible call you made, as `{ what, why, alternative }`. Do not settle your thread; the factory settles it once the task is done.
+
 ## Pick up
 
 1. `gh issue view <n>`. Read it whole, and its parent for context: `gh api repos/{owner}/{repo}/issues/<n>/parent --jq '.number, .title, .body'`. Older issues name the parent with a `Part of #<epic>` line instead. Read the parent's `maestro: notes` comments before you explore, as `maestro`'s [Shared notes](../maestro/SKILL.md#shared-notes) says, and add one when you learn what a sibling would need.
