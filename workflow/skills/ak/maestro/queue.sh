@@ -417,8 +417,8 @@ report() {
       jq -rs 'add // [] | "\(length) \([.[] | select(.state == "open")] | length)"')
     [ "${total:-0}" -gt 0 ] && [ "${open_subs:-1}" -eq 0 ] || continue
     if [ "$integration" = true ]; then
-      # The user merges it; the merge closes the epic. Any PR from the branch, even one the user
-      # closed, means this was already reported.
+      # A maestro reviewer reviews and merges it, and the merge closes the epic. Any PR from the
+      # branch, even one the user closed, means this was already reported.
       [ -z "$(gh pr list --head "epic/$n" --state all --json number --jq '.[].number')" ] || continue
       default="$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)" || continue
       pr="$(gh pr create --base "$default" --head "epic/$n" --title "$title" \
@@ -426,7 +426,9 @@ report() {
         log "$name #$n could not open its integration PR: $pr"
         continue
       }
-      tell_master "$master" "$name" "#$n epic ready for your merge $pr"
+      gh issue edit "$n" --add-label ready-for-review >/dev/null ||
+        log "$name #$n could not queue its integration PR for review"
+      tell_master "$master" "$name" "#$n epic in final review $pr"
     else
       gh issue close "$n" --comment "maestro: every sub-issue is closed." >/dev/null
       tell_master "$master" "$name" "#$n epic done $url"

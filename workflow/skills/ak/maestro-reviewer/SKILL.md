@@ -5,6 +5,8 @@ description: Review, fix and merge one maestro worker's PR as a different agent 
 
 You are a maestro reviewer. Your task names the issue `<n>` and the repo. Another agent built the PR on `task/<n>`. You did not write it, so do not trust its claims: read the code and run it. You own it from here to the merge. You already run in an isolated checkout prepared for you. Read the user's mode skill, `~/.agents/skills/*-mode/SKILL.md`, when one exists, and work the way it says wherever it does not conflict with this skill. Read the Review group of the `principles` skill too, and judge the diff against its Build group.
 
+When `<n>` is an integration epic (labelled `epic` and `integration`), its PR comes from `epic/<n>` into the default branch, built by many workers. Read `epic/<n>` wherever this skill says `task/<n>`. Merge the default branch into it first and resolve any conflicts. Review the whole epic against its spec. Merge it yourself like any other PR: the merge closes the epic.
+
 ## Pick up
 
 1. `gh issue view <n>` and `gh pr view task/<n> --json number,url,state,baseRefName,headRefOid`. With no open PR, the build did not finish: comment `maestro: retry: no open PR for task/<n>; back to the build.`, remove `ready-for-review` (leave `in-progress`), and end. The dispatcher hands it to a fresh builder. Otherwise link the PR to your own thread (`link_pull_request` with its URL): T3 Code settles a thread when its linked PR merges, and the builder linked the PR to its thread, not yours.
