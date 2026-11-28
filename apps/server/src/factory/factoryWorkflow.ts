@@ -1171,10 +1171,7 @@ export const makeFactoryWorkflows = (deps: FactoryDeps) => {
           yield* step(
             `start/${run.task}/${run.generation}`,
             { returns: Schema.String },
-            Effect.map(
-              start(task, run, { key: taskRunKey(run) }),
-              ({ runId }) => runId,
-            ),
+            Effect.map(start(task, run, { key: taskRunKey(run) }), ({ runId }) => runId),
           );
         }
         yield* step(

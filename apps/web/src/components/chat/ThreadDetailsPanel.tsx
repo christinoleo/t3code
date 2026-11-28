@@ -330,7 +330,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               ) : null}
 
               {density === "full" && !props.draftId && visible.lineage ? (
-                <ThreadFactorySection environmentId={props.environmentId} threadId={props.threadId} />
+                <ThreadFactorySection
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
               ) : null}
 
               {visible.usage ? <ThreadDetailsUsage {...props.usage} /> : null}

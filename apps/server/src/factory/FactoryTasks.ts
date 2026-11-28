@@ -563,9 +563,16 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const sourceOf = (withAncestors: ReadonlyMap<number, Pick<Task, "parent" | "author">>, id: number) => {
+  const sourceOf = (
+    withAncestors: ReadonlyMap<number, Pick<Task, "parent" | "author">>,
+    id: number,
+  ) => {
     let source: string | null = null;
-    for (let at = withAncestors.get(id); at !== undefined; at = at.parent === null ? undefined : withAncestors.get(at.parent)) {
+    for (
+      let at = withAncestors.get(id);
+      at !== undefined;
+      at = at.parent === null ? undefined : withAncestors.get(at.parent)
+    ) {
       if (at.author.kind === "agent") source = at.author.threadId;
     }
     return source;
@@ -583,7 +590,10 @@ const make = Effect.gen(function* () {
     const links = new Map(
       chains
         .map((row) => decodeChainRow(row))
-        .map((row) => [row.id, { parent: row.parent_id, author: row.author_json, state: row.state }]),
+        .map((row) => [
+          row.id,
+          { parent: row.parent_id, author: row.author_json, state: row.state },
+        ]),
     );
     const sources = new Set(
       [...links]

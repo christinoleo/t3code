@@ -8,9 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentQuerySelector } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 
 const NONE: FactorySources = [];
 
@@ -45,15 +45,20 @@ const openThreadKeysAcross = Atom.family((environmentIdsKey: string) => {
   return Atom.make(
     (get): ReadonlySet<string> =>
       new Set(
-        environmentIds.flatMap((environmentId) =>
-          AsyncResult.getOrElse(get(sourcesAtom(environmentId)), () => NONE).map((source) =>
-            scopedThreadKey(scopeThreadRef(environmentId, source.threadId)),
+        environmentIds
+          .filter(
+            (environmentId) =>
+              get(serverEnvironment.settingsValueAtom(environmentId))?.workflowsEnabled === true,
+          )
+          .flatMap((environmentId) =>
+            AsyncResult.getOrElse(get(sourcesAtom(environmentId)), () => NONE).map((source) =>
+              scopedThreadKey(scopeThreadRef(environmentId, source.threadId)),
+            ),
           ),
-        ),
       ),
   );
 });
 
 export function useFactoryThreadKeys(): ReadonlySet<string> {
-  return useAtomValue(openThreadKeysAcross(JSON.stringify(useWorkflowEnvironmentIds())));
+  return useAtomValue(openThreadKeysAcross(JSON.stringify(useConnectedEnvironmentIds())));
 }

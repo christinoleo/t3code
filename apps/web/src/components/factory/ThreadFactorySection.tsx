@@ -70,7 +70,7 @@ function FactoryTaskRow(props: {
         <span
           className={
             needsYou
-              ? "shrink-0 rounded-sm bg-amber-500/15 px-1 text-2xs font-medium text-amber-700 dark:text-amber-300"
+              ? "shrink-0 rounded-sm bg-warning-surface px-1 text-2xs font-medium text-warning-foreground"
               : "shrink-0 text-2xs text-muted-foreground"
           }
         >
@@ -116,7 +116,10 @@ function FactoryWorkerRow(props: {
       panelRef,
       intent,
       navigate: (threadRef) =>
-        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) }),
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+        }),
     });
   const openProps = here
     ? trigger(openHere)
