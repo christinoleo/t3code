@@ -1210,12 +1210,16 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
+  // The project's own repository: one of several tracked repositories is no default for it.
+  const ownRepository = (projectId: ProjectId, { projects, supported }: WorkspaceProjects) => {
+    const root = projects.find((project) => project.id === projectId);
+    return { root, own: supported.find((candidate) => candidate.project === root) };
+  };
+
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
-      Effect.map(({ projects, supported }) => {
-        const root = projects.find((project) => project.id === projectId);
-        // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
+      Effect.map((workspace) => {
+        const { root, own } = ownRepository(projectId, workspace);
         if (own === undefined) return root;
         const identity = own.project.repositoryIdentity;
         return identity == null || identity.provider === own.kind
@@ -4112,8 +4116,10 @@ export const make = Effect.gen(function* () {
   const failedBranchRuns: PullRequestService["Service"]["failedBranchRuns"] = Effect.fn(
     "PullRequestService.failedBranchRuns",
   )(function* (input) {
-    const { supported } = yield* listWorkspaceProjects({ projectId: input.projectId });
-    const own = supported[0];
+    const { own } = ownRepository(
+      input.projectId,
+      yield* listWorkspaceProjects({ projectId: input.projectId }),
+    );
     const read = own?.api.listFailedBranchRuns;
     if (own === undefined || read === undefined) return [];
     return yield* read({

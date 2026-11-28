@@ -659,6 +659,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(RuntimeLayer.layerProjectService),
     ),
   ),
+  // FactoryWorkflows needs IssueService and PullRequestService (fork).
   Layer.provide(
     Layer.merge(layerIssueService, layerPullRequestService).pipe(
       Layer.provide(RuntimeLayer.layerProjectService),

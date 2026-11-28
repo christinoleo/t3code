@@ -47,6 +47,7 @@ it.effect("CI intake reports main's runs that failed since its cursor, oldest fi
     });
     expect(first.cursor).toBe("2026-11-28T10:07:00.000Z");
     expect(again).toEqual({ reports: [], cursor: "2026-11-28T10:08:00.000Z" });
+    expect(source.enabled({ ...settings.intake, ciOnMain: true })).toBe(true);
     expect(source.enabled({ ...settings.intake, ciOnMain: false })).toBe(false);
   }),
 );

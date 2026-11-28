@@ -413,6 +413,17 @@ it.effect(
                 detailCwds.push(cwd);
                 return hostedChangeRequest("Body");
               }),
+            listFailedBranchRuns: ({ repository }) =>
+              Effect.succeed([
+                {
+                  id: repository,
+                  name: "CI",
+                  url: null,
+                  headSha: "abc",
+                  event: "push",
+                  finishedAt: "2026-07-02T00:00:00Z",
+                },
+              ]),
             listChangeRequestStats: ({ changeRequests }) =>
               Effect.succeed(
                 changeRequests.map(({ repository, number }) => ({
@@ -456,6 +467,14 @@ it.effect(
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
+      // Nor a branch's CI.
+      const ciOf = (projectId: string) =>
+        Effect.map(
+          service.failedBranchRuns({ projectId: projectId as ProjectId, branch: "main" }),
+          (runs) => runs.map((run) => run.id),
+        );
+      assert.deepStrictEqual(yield* ciOf("p1"), []);
+      assert.deepStrictEqual(yield* ciOf("p2"), ["acme/api"]);
     }),
 );
 
