@@ -3,6 +3,7 @@ import {
   type IssueRef,
   type IssueRelationRef,
   type IssueRelationsInput,
+  type IssueRelationTarget,
   type IssueSummary,
   TASK_STATES,
   TASK_TRACKER_KIND,
@@ -15,7 +16,13 @@ import * as Schema from "effect/Schema";
 import type { IssueService } from "../issue/IssueService.ts";
 import { store } from "../workflows/stepServices.ts";
 import type { FactoryProject } from "./FactorySettings.ts";
-import { displayKey, type FactoryTasks, type Task, type TaskEntry } from "./FactoryTasks.ts";
+import {
+  displayKey,
+  type FactoryTasks,
+  type Task,
+  type TaskEntry,
+  type TaskId,
+} from "./FactoryTasks.ts";
 import { isOpen } from "./taskModel.ts";
 
 export type MirrorIssues = Pick<IssueService["Service"], "list" | "detail" | "comment" | "update">;
@@ -30,6 +37,14 @@ const Seen = Schema.Struct({
 });
 const LISTED = 100;
 const seenOf = (task: Task) => store.entry(`factory/mirror/${task.id}`, Seen);
+/** The links between mirrored tasks that the store and the tracker last agreed on, as keys. */
+const Links = Schema.Struct({
+  parent: Schema.NullOr(Schema.String),
+  blockedBy: Schema.Array(Schema.String),
+});
+type Links = typeof Links.Type;
+const NO_LINKS: Links = { parent: null, blockedBy: [] };
+const linksOf = (task: Task) => store.entry(`factory/mirror/${task.id}/links`, Links);
 const judgedOf = (scope: string, issue: IssueSummary) =>
   store.entry(
     `factory/intake/${scope}/${issue.tracker} ${issue.host} ${issue.scope} ${issue.key}`,
@@ -80,7 +95,7 @@ export const intake = Effect.fn("TrackerMirror.intake")(function* (
     limit: LISTED,
     sort: "updated",
   });
-  const mirrored = yield* mirroredTasks(tasks, project.scope);
+  const mirrored = [...(yield* mirroredTasks(tasks, project.scope))];
   for (const issue of listed.entries) {
     // A label added later bumps the issue's update time, so an older one was labelled before.
     if (issue.tracker === TASK_TRACKER_KIND || time(issue.updatedAt) < time(since)) continue;
@@ -115,6 +130,15 @@ export const intake = Effect.fn("TrackerMirror.intake")(function* (
           commentsAfter: latestComment(detail),
           updatedAt: detail.updatedAt,
         });
+        const created: Mirrored = { ...task, external: { ref, url: detail.url } };
+        yield* importLinks(tasks, created, detail, mirrored);
+        // Their own issues list the new task as parent or blocker, which a full read takes in.
+        for (const other of linkedFrom(detail, ref, mirrored)) {
+          const seen = seenOf(other);
+          const was = Option.getOrUndefined(yield* seen.get);
+          if (was !== undefined) yield* seen.set({ ...was, updatedAt: undefined });
+        }
+        mirrored.push(created);
       }
       yield* judged.set(issue.updatedAt);
     }).pipe(logFailureAndContinue("file an issue", { issue: issue.url }));
@@ -126,7 +150,8 @@ export const reconcile = Effect.fn("TrackerMirror.reconcile")(function* (
   issues: MirrorIssues,
   project: FactoryProject,
 ) {
-  const watched = (yield* mirroredTasks(tasks, project.scope)).filter(trackerCanMove);
+  const mirrored = yield* mirroredTasks(tasks, project.scope);
+  const watched = mirrored.filter(trackerCanMove);
   if (watched.length === 0) return;
   const listed = yield* issues.list({
     projectId: project.id,
@@ -166,11 +191,14 @@ export const reconcile = Effect.fn("TrackerMirror.reconcile")(function* (
       } else if (!seen.wasOpen && open && state === "dropped") {
         state = (yield* tasks.transition(task.id, "ready", by, "Its issue was reopened.")).state;
       }
+      if (isOpen(state)) yield* importLinks(tasks, task, detail, mirrored);
       const fresh = detail.comments
         .filter((comment) => time(comment.createdAt) > time(seen.commentsAfter))
         .toSorted((a, b) => time(a.createdAt) - time(b.createdAt));
       for (const comment of fresh) {
         if (!isOpen(state) || comment.body.includes(FACTORY_AUTHOR_MARK)) continue;
+        // A copied comment can answer Needs you, so only the signed-in account's own count.
+        if (detail.viewer === null || comment.author?.login !== detail.viewer) continue;
         yield* tasks.comment(task.id, comment.body, {
           kind: "tracker",
           url: comment.url ?? task.external.url,
@@ -202,47 +230,137 @@ const commentFor = (task: Task, entry: TaskEntry): string | null => {
   }
 };
 
+const issueKey = (ref: Pick<IssueRef, "scope" | "key">) => `${ref.scope} ${ref.key}`;
+
+const sameTrackerTasks = (ref: IssueRef, mirrored: ReadonlyArray<Mirrored>) =>
+  new Map(
+    mirrored
+      .filter((found) => sameTracker(found.external.ref, ref))
+      .map((found) => [issueKey(found.external.ref), found] as const),
+  );
+
+const linkable = (detail: IssueDetail) =>
+  detail.capabilities.relations === true ? detail.relations : undefined;
+
+const shownLinks = (
+  ref: IssueRef,
+  shown: NonNullable<IssueDetail["relations"]>,
+  tasksByKey: ReadonlyMap<string, Mirrored>,
+): Links => {
+  const own = issueKey(ref);
+  const keys = (targets: ReadonlyArray<IssueRelationTarget>) =>
+    targets.map(issueKey).filter((key) => key !== own && tasksByKey.has(key));
+  return {
+    parent: keys(shown.parent === null ? [] : [shown.parent])[0] ?? null,
+    blockedBy: keys(shown.blockedBy),
+  };
+};
+
+const storedLinks = Effect.fnUntraced(function* (tasks: FactoryTasks["Service"], task: Mirrored) {
+  const stored = yield* tasks.relations(task.id);
+  const keyOf = (related: Task) =>
+    related.external === null || !sameTracker(related.external.ref, task.external.ref)
+      ? []
+      : [issueKey(related.external.ref)];
+  const links: Links = {
+    parent: (stored.parent === null ? [] : keyOf(stored.parent))[0] ?? null,
+    blockedBy: stored.blockedBy.flatMap(keyOf),
+  };
+  return { stored, links };
+});
+
+const linkedFrom = (detail: IssueDetail, ref: IssueRef, mirrored: ReadonlyArray<Mirrored>) => {
+  const shown = linkable(detail);
+  if (shown === undefined) return [];
+  const tasksByKey = sameTrackerTasks(ref, mirrored);
+  return [...shown.children, ...shown.blocking].flatMap(
+    (target) => tasksByKey.get(issueKey(target)) ?? [],
+  );
+};
+
+/**
+ * Links between mirrored tasks are synced three ways against the last agreed set, so a link
+ * made on either side is kept and only a link removed on one side is removed on the other.
+ */
+const importLinks = Effect.fnUntraced(function* (
+  tasks: FactoryTasks["Service"],
+  task: Mirrored,
+  detail: IssueDetail,
+  mirrored: ReadonlyArray<Mirrored>,
+) {
+  const relations = linkable(detail);
+  if (relations === undefined) return;
+  const tasksByKey = sameTrackerTasks(task.external.ref, mirrored);
+  const entry = linksOf(task);
+  const last = Option.getOrElse(yield* entry.get, () => NO_LINKS);
+  const shown = shownLinks(task.external.ref, relations, tasksByKey);
+  const { stored } = yield* storedLinks(tasks, task);
+  const idsOf = (keys: ReadonlyArray<string>) =>
+    keys.flatMap((key) => tasksByKey.get(key)?.id ?? []);
+  const removed = idsOf(last.blockedBy.filter((key) => !shown.blockedBy.includes(key)));
+  const added = idsOf(shown.blockedBy.filter((key) => !last.blockedBy.includes(key)));
+  const before = stored.blockedBy.map((blocker) => blocker.id);
+  const blockedBy: ReadonlyArray<TaskId> = [
+    ...before.filter((id) => !removed.includes(id)),
+    ...added.filter((id) => !before.includes(id)),
+  ];
+  const parent =
+    shown.parent === last.parent
+      ? undefined
+      : (idsOf(shown.parent === null ? [] : [shown.parent])[0] ?? null);
+  const blockersMoved =
+    blockedBy.length !== before.length || blockedBy.some((id) => !before.includes(id));
+  const parentMoved = parent !== undefined && parent !== (stored.parent?.id ?? null);
+  if (blockersMoved || parentMoved) {
+    yield* tasks.update(
+      task.id,
+      { ...(blockersMoved ? { blockedBy } : {}), ...(parentMoved ? { parent } : {}) },
+      { kind: "tracker", url: task.external.url },
+    );
+  }
+  yield* entry.set(shown);
+});
+
 const relationsToWrite = Effect.fnUntraced(function* (
   tasks: FactoryTasks["Service"],
   task: Mirrored,
   detail: IssueDetail,
   mirrored: ReadonlyArray<Mirrored>,
 ) {
-  const current = detail.relations;
-  if (current === undefined || detail.capabilities.relations !== true) return undefined;
-  const ref = task.external.ref;
-  const refOf = (related: Task): IssueRelationRef | null =>
-    related.external === null || !sameTracker(related.external.ref, ref)
-      ? null
-      : { scope: related.external.ref.scope, key: related.external.ref.key };
-  const isTask = (target: IssueRelationRef) =>
-    mirrored.some((found) =>
-      sameIssue(found.external.ref, { ...ref, scope: target.scope ?? ref.scope, key: target.key }),
-    );
-  const keyOf = (target: IssueRelationRef) => `${target.scope ?? ref.scope} ${target.key}`;
-  const stored = yield* tasks.relations(task.id);
+  const current = linkable(detail);
+  if (current === undefined) return undefined;
+  const tasksByKey = sameTrackerTasks(task.external.ref, mirrored);
+  const last = Option.getOrElse(yield* linksOf(task).get, () => NO_LINKS);
+  const { links } = yield* storedLinks(tasks, task);
+  const refOf = (key: string): IssueRelationRef => {
+    const found = tasksByKey.get(key)!.external.ref;
+    return { scope: found.scope, key: found.key };
+  };
   const write: { parent?: IssueRelationRef | null; blockedBy?: ReadonlyArray<IssueRelationRef> } =
     {};
 
-  const parent = stored.parent === null ? null : refOf(stored.parent);
-  const shownParent = current.parent;
-  if (parent !== null) {
-    if (shownParent === null || keyOf(shownParent) !== keyOf(parent)) write.parent = parent;
-  } else if (shownParent !== null && isTask(shownParent)) {
-    write.parent = null;
+  const shownParent = current.parent === null ? null : issueKey(current.parent);
+  if (links.parent !== last.parent && links.parent !== shownParent) {
+    write.parent = links.parent === null ? null : refOf(links.parent);
   }
 
-  const blockers = stored.blockedBy.flatMap((blocker) => {
-    const found = refOf(blocker);
-    return found === null ? [] : [found];
-  });
-  const kept = current.blockedBy.filter((target) => !isTask(target));
-  const wanted = [...kept.map((target) => ({ scope: target.scope, key: target.key })), ...blockers];
-  const shown = new Set(current.blockedBy.map(keyOf));
-  if (wanted.length !== shown.size || wanted.some((target) => !shown.has(keyOf(target)))) {
-    write.blockedBy = wanted;
+  const shown = current.blockedBy.map(issueKey);
+  const dropped = last.blockedBy.filter((key) => !links.blockedBy.includes(key));
+  const wanted = [
+    ...shown.filter((key) => !dropped.includes(key)),
+    ...links.blockedBy.filter((key) => !last.blockedBy.includes(key) && !shown.includes(key)),
+  ];
+  if (wanted.length !== shown.length || wanted.some((key) => !shown.includes(key))) {
+    const targets = new Map(current.blockedBy.map((target) => [issueKey(target), target] as const));
+    write.blockedBy = wanted.map((key) => {
+      const target = targets.get(key);
+      return target === undefined ? refOf(key) : { scope: target.scope, key: target.key };
+    });
   }
-  return Object.keys(write).length === 0 ? undefined : (write satisfies IssueRelationsInput);
+  return {
+    links,
+    write: Object.keys(write).length === 0 ? undefined : (write satisfies IssueRelationsInput),
+  };
 });
 
 export const send = Effect.fn("TrackerMirror.send")(function* (
@@ -269,9 +387,10 @@ export const send = Effect.fn("TrackerMirror.send")(function* (
         writable &&
         detail.capabilities.labels &&
         (labels.length !== shown.length || labels.some((name) => !shown.includes(name)));
-      const relations = writable
+      const linked = writable
         ? yield* relationsToWrite(tasks, { ...task, external }, detail, mirrored)
         : undefined;
+      const relations = linked?.write;
       // A refused label or link must not hold back the comments; it is retried next tick.
       const updated =
         !relabel && relations === undefined
@@ -293,7 +412,10 @@ export const send = Effect.fn("TrackerMirror.send")(function* (
           yield* issues.comment({ ...external.ref, body: `${FACTORY_AUTHOR_MARK}\n${body}` });
         yield* tasks.markMirrored(task.id, { entryId: entry.id });
       }
-      if (updated) yield* tasks.markMirrored(task.id, { revision: task.revision });
+      if (updated) {
+        if (linked !== undefined) yield* linksOf(task).set(linked.links);
+        yield* tasks.markMirrored(task.id, { revision: task.revision });
+      }
     }).pipe(logFailureAndContinue("mirror a task to its issue", { task: task.id }));
   }
 });

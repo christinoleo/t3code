@@ -288,12 +288,27 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
       });
 
+      const threads: Array<AgentThread> = [];
+      const settleThreads = step(
+        "settle",
+        { returns: Schema.Void },
+        Effect.suspend(() => Effect.forEach(threads, deps.settle, { discard: true })),
+      );
+      const drop = Effect.fnUntraced(function* (reason: string, outcome: string) {
+        yield* move("dropped", reason);
+        yield* settleThreads;
+        return yield* stop(`${task.key} ${outcome}.`);
+      });
+
       let asked = 0;
       const raise = Effect.fnUntraced(function* (
         reason: string,
         choices: ReadonlyArray<AskChoice>,
         pullRequest?: string,
       ) {
+        // The store records no move to where a task already is, so asking again from Needs you
+        // would leave no reason and no question a comment could answer.
+        if (state === "needs-you") yield* move("building");
         yield* move("needs-you", reason);
         const answer = yield* ask(needsYouWait(++asked), {
           title: `${task.key} needs you: ${reason}`,
@@ -308,8 +323,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
         });
         const given = Option.getOrUndefined(answer);
         if (given?.choice === "drop") {
-          yield* move("dropped", given.reason ?? "Dropped from its Needs-you question.");
-          return yield* stop(`${task.key} was dropped.`);
+          return yield* drop(given.reason ?? "Dropped from its Needs-you question.", "was dropped");
         }
         return given;
       });
@@ -370,7 +384,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
       });
 
       const attempts: Partial<Record<Phase, number>> = {};
-      const threads: Array<AgentThread> = [];
       const phase = Effect.fn("factory.phase")(function* <A>(
         kind: "build" | "fix" | "review" | "final-review" | "research" | "session" | "triage",
         budget: number,
@@ -808,8 +821,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           {},
         );
         if (report.outcome === "drop") {
-          yield* move("dropped", report.why);
-          return yield* stop(`${task.key} was dropped by its triage.`);
+          return yield* drop(report.why, "was dropped by its triage");
         }
         if (report.outcome !== "file") return;
         if (untrusted) {
@@ -822,8 +834,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           });
           const given = Option.getOrUndefined(answer);
           if (given?.choice !== "build") {
-            yield* move("dropped", given?.reason ?? "Not approved to build.");
-            return yield* stop(`${task.key} was not approved.`);
+            return yield* drop(given?.reason ?? "Not approved to build.", "was not approved");
           }
         }
         const filed = yield* step(
@@ -853,11 +864,7 @@ Filed by the triage of [${task.key}](${task.url}).`,
           ? triage()
           : ticket();
       yield* move("done");
-      yield* step(
-        "settle",
-        { returns: Schema.Void },
-        Effect.forEach(threads, deps.settle, { discard: true }),
-      );
+      yield* settleThreads;
       if (!task.integration) return;
 
       const retro = yield* step(
