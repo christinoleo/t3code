@@ -13438,5 +13438,15 @@
   "9af3cd9b74d3d3f0": "项目在 PostHog 中的页面，即地址栏中显示的地址。",
   "9ecb571ec7eff943": "PostHog API 密钥",
   "5e75fefe7577669d": "具有错误跟踪读取权限的个人 API 密钥。它只保存在此服务器上。",
-  "32997eb004b3ed33": "清除 PostHog API 密钥"
+  "32997eb004b3ed33": "清除 PostHog API 密钥",
+  "85ed53cf59aca1fd": "就绪",
+  "7943971f901ca8a1": "构建中",
+  "f2b7b96860f17f47": "审查中",
+  "fa184d85bd215642": "需要你",
+  "2241fcd0f9be20b3": "已完成",
+  "3fa325970c03989f": "已放弃",
+  "81c4e7e5e3858a12": "Factory",
+  "ddd2ad83edd89ed7": "另一台机器",
+  "62aaa59afc4ec2bb": "此客户端无法连接到 {label}。",
+  "4fcb4ad9f3985563": "打开 worker 的线程"
 }

@@ -433,6 +433,7 @@ import {
   ListTextGeneratorModelsResult,
   TextGeneratorError,
 } from "./settings.ts";
+import { FactorySources } from "./factory.ts";
 import {
   WorkflowAnswerInput,
   WorkflowRequestError,
@@ -664,6 +665,7 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+  factorySourcesSubscribe: "factory.sources.subscribe",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2402,6 +2404,13 @@ const WsWorkflowsCountsRpc = Rpc.make(WS_METHODS.workflowsCounts, {
   stream: true,
 });
 
+const WsFactorySourcesSubscribeRpc = Rpc.make(WS_METHODS.factorySourcesSubscribe, {
+  payload: Schema.Struct({}),
+  success: FactorySources,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsWorkflowsGetRpc = Rpc.make(WS_METHODS.workflowsGet, {
   payload: WorkflowRunGetInput,
   success: WorkflowRunDetail,
@@ -2628,6 +2637,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
+  WsFactorySourcesSubscribeRpc,
   WsWorkflowsGetRpc,
   WsWorkflowsAboutRpc,
   WsWorkflowsAnswerRpc,

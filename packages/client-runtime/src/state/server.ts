@@ -1749,6 +1749,10 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
+    factorySources: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:factory:sources",
+      tag: WS_METHODS.factorySourcesSubscribe,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,

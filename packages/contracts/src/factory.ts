@@ -4,9 +4,11 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import {
+  EnvironmentId,
   IsoDateTime,
   PositiveInt,
   ProjectId,
+  ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
@@ -61,6 +63,49 @@ export const TASK_LABEL = {
   /** Filed by an epic's retro. */
   selfImprovement: "self-improvement",
 } as const;
+
+/** An agent thread of a task's current run, on the machine it runs on. */
+export const FactoryWorker = Schema.Struct({
+  threadId: ThreadId,
+  environmentId: EnvironmentId,
+  /** The run's step it is, such as `build/1` or `review/2`. */
+  step: Schema.String,
+  running: Schema.Boolean,
+});
+export type FactoryWorker = typeof FactoryWorker.Type;
+
+export const FactorySourceTask = Schema.Struct({
+  key: Schema.String,
+  title: Schema.String,
+  state: TaskState,
+  url: Schema.String,
+  /** Oldest first. */
+  workers: Schema.Array(FactoryWorker),
+});
+export type FactorySourceTask = typeof FactorySourceTask.Type;
+
+/**
+ * The factory work an agent thread filed, while any of it is open: an epic's children count as
+ * filed by whoever filed the epic. Closed tasks are listed beside their open siblings.
+ */
+export const FactorySourceThread = Schema.Struct({
+  threadId: ThreadId,
+  tasks: Schema.Array(FactorySourceTask),
+});
+export type FactorySourceThread = typeof FactorySourceThread.Type;
+
+export const FactorySources = Schema.Array(FactorySourceThread);
+export type FactorySources = typeof FactorySources.Type;
+
+/** What a thread's row shows of the factory work it filed; null when none of it is open. */
+export const factoryThreadState = (
+  sources: FactorySources,
+  threadId: string,
+): "open" | "needs-you" | null => {
+  const group = sources.find((source) => source.threadId === threadId);
+  if (group === undefined) return null;
+  return group.tasks.some((task) => task.state === "needs-you") ? "needs-you" : "open";
+};
 
 /** A call a worker made on its own, kept on the task for audit. */
 export const Decision = Schema.Struct({

@@ -13436,5 +13436,15 @@
   "9af3cd9b74d3d3f0": "The project's page in PostHog, as its address bar shows it.",
   "9ecb571ec7eff943": "PostHog API key",
   "5e75fefe7577669d": "A personal API key with read access to error tracking. It stays on this server.",
-  "32997eb004b3ed33": "Clear PostHog API key"
+  "32997eb004b3ed33": "Clear PostHog API key",
+  "85ed53cf59aca1fd": "Ready",
+  "7943971f901ca8a1": "Building",
+  "f2b7b96860f17f47": "Reviewing",
+  "fa184d85bd215642": "Needs you",
+  "2241fcd0f9be20b3": "Done",
+  "3fa325970c03989f": "Dropped",
+  "81c4e7e5e3858a12": "Factory",
+  "ddd2ad83edd89ed7": "another machine",
+  "62aaa59afc4ec2bb": "This client cannot reach {label}.",
+  "4fcb4ad9f3985563": "Open the worker's thread"
 }

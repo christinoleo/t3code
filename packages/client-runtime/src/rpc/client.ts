@@ -75,6 +75,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof DAEMON_WS_METHODS.subscribe
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts
+  | typeof WS_METHODS.factorySourcesSubscribe
   | typeof WS_METHODS.serverGetStorageCleanupReport
   | typeof WS_METHODS.serverGetDatabaseStorage
   | typeof WS_METHODS.subscribeTerminalMetadata

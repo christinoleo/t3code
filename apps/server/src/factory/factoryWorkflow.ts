@@ -46,6 +46,8 @@ import * as TrackerMirror from "./TrackerMirror.ts";
 
 /** One task's lifecycle; a revived task's next generation is a new run. */
 const TaskRun = Schema.Struct({ task: TaskId, generation: Schema.Int });
+export const TASK_WORKFLOW = "factory-task";
+export const taskRunKey = (run: typeof TaskRun.Type) => `task/${run.task}/${run.generation}`;
 
 /** What the definition's body reaches by closure, so its runs need nothing beyond `InRun`. */
 export interface FactoryDeps {
@@ -181,7 +183,7 @@ const orphan = (thread: typeof OrphanThread.Type) =>
 
 const taskWorkflow = (deps: FactoryDeps) =>
   workflow(
-    "factory-task",
+    TASK_WORKFLOW,
     {
       version: 1,
       payload: TaskRun,
@@ -1170,7 +1172,7 @@ export const makeFactoryWorkflows = (deps: FactoryDeps) => {
             `start/${run.task}/${run.generation}`,
             { returns: Schema.String },
             Effect.map(
-              start(task, run, { key: `task/${run.task}/${run.generation}` }),
+              start(task, run, { key: taskRunKey(run) }),
               ({ runId }) => runId,
             ),
           );
