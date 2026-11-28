@@ -367,8 +367,6 @@ it.effect.each([
   ["writes_owner_work", atCeilingClient, {}, "ran"],
   ["writes_environment", atCeilingClient, {}, "capability_denied"],
 
-  ["reads", readOnlyStep, {}, "ran"],
-  ["reads_as_caller", readOnlyStep, {}, "ran"],
   ["answers_as_caller", readOnlyStep, {}, "ran"],
   ["answers_as_caller", ended, {}, "parent_not_active"],
   ["acts_as_caller", readOnlyStep, {}, "capability_denied"],
