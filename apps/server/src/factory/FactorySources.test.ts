@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -98,6 +102,32 @@ describe("FactorySources", () => {
       yield* tasks.transition(split.id, "dropped", FACTORY);
       yield* tasks.transition(epic.id, "dropped", FACTORY);
       expect(yield* sources.read).toEqual([]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a poll that cannot decode a row skips it and keeps every subscriber's stream", () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const sources = yield* FactorySources.FactorySources;
+      const sql = yield* SqlClient.SqlClient;
+      const file = (title: string, threadId: string) =>
+        tasks.create({ scope: "alpha", title, body: "" }, agent(threadId));
+      yield* file("One", "thread-a");
+      const seen: Array<number> = [];
+      const live = yield* sources.watch.pipe(
+        Stream.tap((value) => Effect.sync(() => seen.push(value.length))),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 millis");
+      yield* sql`UPDATE factory_tasks SET author_json = '{"kind":"robot"}' WHERE id = 1`;
+      yield* TestClock.adjust("5 seconds");
+      yield* sql`UPDATE factory_tasks SET author_json = '{"kind":"agent","threadId":"thread-a"}'`;
+      yield* file("Two", "thread-b");
+      yield* TestClock.adjust("5 seconds");
+      expect(live.pollUnsafe()).toBeUndefined();
+      expect(seen).toEqual([1, 2]);
+      yield* Fiber.interrupt(live);
     }).pipe(Effect.provide(layer)),
   );
 });

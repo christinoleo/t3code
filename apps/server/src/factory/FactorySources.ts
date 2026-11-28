@@ -77,9 +77,12 @@ const make = Effect.gen(function* () {
 
   const watch = yield* Stream.tick(WATCH_EVERY).pipe(
     Stream.mapEffect(() =>
+      // A row this build cannot decode dies rather than fails; it must not end every client's stream.
       read.pipe(
-        Effect.tapError((error) => Effect.logWarning("factory sources could not be read", error)),
-        Effect.option,
+        Effect.asSome,
+        Effect.catchCause((cause) =>
+          Effect.as(Effect.logWarning("factory sources could not be read", cause), Option.none()),
+        ),
       ),
     ),
     Stream.filter(Option.isSome),

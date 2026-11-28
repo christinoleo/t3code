@@ -595,34 +595,32 @@ const make = Effect.gen(function* () {
           { parent: row.parent_id, author: row.author_json, state: row.state },
         ]),
     );
-    const sources = new Set(
-      [...links]
-        .filter(([, row]) => isOpen(row.state))
-        .flatMap(([id]) => sourceOf(links, id) ?? []),
-    );
-    if (sources.size === 0) return [];
+    const rootOf = (id: number): number => {
+      const parent = links.get(id)?.parent ?? null;
+      return parent === null ? id : rootOf(parent);
+    };
+    const open = [...links]
+      .filter(([, row]) => isOpen(row.state))
+      .flatMap(([id]) => {
+        const source = sourceOf(links, id);
+        return source === null ? [] : [{ source, root: rootOf(id) }];
+      });
+    if (open.length === 0) return [];
+    const sources = new Set(open.map((task) => task.source));
+    const roots = new Set(open.map((task) => task.root));
     const rows = yield* sql`
       WITH RECURSIVE down(id) AS (
-        SELECT id FROM factory_tasks
-        WHERE json_extract(author_json, '$.kind') = 'agent'
-          AND json_extract(author_json, '$.threadId') IN ${sql.in([...sources])}
+        SELECT id FROM factory_tasks WHERE id IN ${sql.in([...roots])}
         UNION SELECT c.id FROM factory_tasks c JOIN down ON c.parent_id = down.id
-      ), up(id) AS (
-        SELECT id FROM down
-        UNION SELECT t.parent_id FROM factory_tasks t JOIN up ON t.id = up.id
-        WHERE t.parent_id IS NOT NULL
       )
-      ${selectTasks} WHERE t.id IN (SELECT id FROM up) ORDER BY t.id
+      ${selectTasks} WHERE t.id IN (SELECT id FROM down) ORDER BY t.id
     `.pipe(failed("bySource"));
     const found = rows.map(toTask);
     const all = new Map(found.map((task) => [task.id as number, task]));
-    const rootOf = (task: Task): number =>
-      task.parent === null || !all.has(task.parent) ? task.id : rootOf(all.get(task.parent)!);
-    const liveRoots = new Set(found.filter((task) => isOpen(task.state)).map(rootOf));
     const groups = new Map<string, Array<Task>>();
     for (const task of found) {
       const source = sourceOf(all, task.id);
-      if (source === null || !sources.has(source) || !liveRoots.has(rootOf(task))) continue;
+      if (source === null || !sources.has(source)) continue;
       groups.set(source, [...(groups.get(source) ?? []), task]);
     }
     return [...groups].map(([threadId, tasks]) => ({ threadId, tasks }));
