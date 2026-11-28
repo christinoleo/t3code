@@ -7,7 +7,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { displayKey, FactoryTasks, TaskStoreError } from "./FactoryTasks.ts";
+import {
+  displayKey,
+  FactoryTasks,
+  layer as FactoryTasksLayer,
+  TaskStoreError,
+} from "./FactoryTasks.ts";
 import { TASK_WORKFLOW, taskRunKey } from "./factoryWorkflow.ts";
 
 export class FactorySources extends Context.Service<
@@ -21,7 +26,7 @@ export class FactorySources extends Context.Service<
 
 const WATCH_EVERY = "5 seconds";
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const tasks = yield* FactoryTasks;
   const sql = yield* SqlClient.SqlClient;
   const here = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
@@ -70,7 +75,7 @@ export const make = Effect.gen(function* () {
     }));
   }).pipe(Effect.withSpan("FactorySources.read"));
 
-  const watch = Stream.tick(WATCH_EVERY).pipe(
+  const watch = yield* Stream.tick(WATCH_EVERY).pipe(
     Stream.mapEffect(() =>
       read.pipe(
         Effect.tapError((error) => Effect.logWarning("factory sources could not be read", error)),
@@ -80,9 +85,11 @@ export const make = Effect.gen(function* () {
     Stream.filter(Option.isSome),
     Stream.map((found) => found.value),
     Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)),
+    // One poll serves every client while any is subscribed.
+    Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
   );
 
   return FactorySources.of({ read, watch });
 });
 
-export const layer = Layer.effect(FactorySources, make);
+export const layer = Layer.effect(FactorySources, make).pipe(Layer.provide(FactoryTasksLayer));

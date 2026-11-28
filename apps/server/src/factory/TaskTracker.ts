@@ -4,6 +4,7 @@
  * key the task's number in it.
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import {
   IssueTrackerKind,
   ProjectId,
@@ -27,6 +28,7 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import {
   FactoryTasks,
@@ -67,6 +69,15 @@ const CAPABILITIES: IssueCapabilities = {
 /** Who writes through the tracker: a person in the panel, or an agent on their behalf. */
 const VIEWER = "you";
 const BY_VIEWER: Actor = { kind: "person", name: VIEWER };
+
+/** A thread filing through T3's MCP tools is the task's source, which its work groups under. */
+const filer = Effect.map(
+  Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+  (scope): Actor => {
+    const thread = Option.getOrUndefined(scope)?.thread;
+    return thread === undefined ? BY_VIEWER : { kind: "agent", threadId: thread.threadId };
+  },
+);
 
 const STATES = TaskState.literals.map((state) => TASK_STATES[state]);
 
@@ -338,7 +349,7 @@ export const make = Effect.gen(function* () {
             parent: parent ?? undefined,
             blockedBy,
           },
-          BY_VIEWER,
+          yield* filer,
         )
         .pipe(failed("create"));
       const summary = toSummary(task);

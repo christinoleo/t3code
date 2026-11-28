@@ -8,9 +8,9 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { useConnectedEnvironmentIds } from "../../state/environments";
 import { useEnvironmentQuerySelector } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useConnectedEnvironmentIds } from "../../state/environments";
 
 const NONE: FactorySources = [];
 
@@ -56,7 +56,7 @@ const openThreadKeysAcross = Atom.family((environmentIdsKey: string) => {
             ),
           ),
       ),
-  );
+  ).pipe(Atom.withLabel(`factory:open-thread-keys:${environmentIdsKey}`));
 });
 
 export function useFactoryThreadKeys(): ReadonlySet<string> {

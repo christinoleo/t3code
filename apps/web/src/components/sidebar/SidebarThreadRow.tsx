@@ -881,20 +881,22 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       icon: "failed" as const,
                       className: "text-error-foreground",
                     }
-                  : factory !== null
+                  : isWoke
                     ? {
-                        label: gt("Factory", { $context: "thread status: work it filed is open" }),
-                        icon: "factory" as const,
-                        className:
-                          factory === "needs-you"
-                            ? "text-warning-foreground"
-                            : "text-info-foreground",
+                        label: gt("Woke", { $context: "thread status: woke from snooze" }),
+                        icon: "woke" as const,
+                        className: "text-warning-foreground",
                       }
-                    : isWoke
+                    : factory !== null
                       ? {
-                          label: gt("Woke", { $context: "thread status: woke from snooze" }),
-                          icon: "woke" as const,
-                          className: "text-warning-foreground",
+                          label: gt("Factory", {
+                            $context: "thread status: work it filed is open",
+                          }),
+                          icon: "factory" as const,
+                          className:
+                            factory === "needs-you"
+                              ? "text-warning-foreground"
+                              : "text-info-foreground",
                         }
                       : isUnread
                         ? {

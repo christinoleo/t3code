@@ -44,6 +44,8 @@ describe("FactorySources", () => {
           },
           by,
         );
+      const earlier = yield* file("Shipped last week", agent("thread-lead"));
+      yield* tasks.transition(earlier.id, "dropped", FACTORY);
       const epic = yield* file("Epic", agent("thread-lead"));
       const split = yield* file("Split part", agent("thread-worker"), epic.id);
       const done = yield* file("Done part", FACTORY, epic.id);
@@ -72,9 +74,9 @@ describe("FactorySources", () => {
         {
           threadId: "thread-lead",
           tasks: [
-            { key: "T3-1", title: "Epic", state: "ready", url: epic.url, workers: [] },
+            { key: "T3-2", title: "Epic", state: "ready", url: epic.url, workers: [] },
             {
-              key: "T3-2",
+              key: "T3-3",
               title: "Split part",
               state: "ready",
               url: split.url,
@@ -88,7 +90,7 @@ describe("FactorySources", () => {
                 },
               ],
             },
-            { key: "T3-3", title: "Done part", state: "dropped", url: done.url, workers: [] },
+            { key: "T3-4", title: "Done part", state: "dropped", url: done.url, workers: [] },
           ],
         },
       ]);

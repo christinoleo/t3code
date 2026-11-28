@@ -547,6 +547,16 @@ describe("resolveThreadStatusPill", () => {
     expect(
       resolveThreadStatusPill({ thread: { ...idle, hasPendingUserInput: true, factory: "open" } }),
     ).toMatchObject({ label: "Awaiting Input" });
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...idle,
+          interactionMode: "plan",
+          hasActionableProposedPlan: true,
+          factory: "needs-you",
+        },
+      }),
+    ).toMatchObject({ label: "Plan Ready" });
     expect(resolveThreadStatusPill({ thread: { ...idle, factory: null } })).toMatchObject({
       label: "Completed",
     });

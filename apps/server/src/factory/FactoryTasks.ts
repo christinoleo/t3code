@@ -138,7 +138,7 @@ export interface TaskQuery {
   readonly state: "open" | "closed" | "all";
   /** Labels a task must carry, every one of them, the derived ones included. */
   readonly labels?: ReadonlyArray<string> | undefined;
-  /** Only tasks this person filed. */
+  /** Only tasks this person filed, or any agent thread did: agents act for the one viewer. */
   readonly createdBy?: string | undefined;
   readonly sort?: "updated" | "created" | undefined;
   readonly limit: number;
@@ -208,8 +208,8 @@ export class FactoryTasks extends Context.Service<
     >;
     readonly relations: (id: TaskId) => Effect.Effect<TaskRelations, TaskError>;
     /**
-     * Every agent thread with open work it filed, and that work's tasks, open and closed, oldest
-     * first. A task counts as filed by the topmost agent above it, so an epic's children group at
+     * Every agent thread with open work it filed, and that work's tasks oldest first: each tree
+     * with an open task in it, its closed tasks included. A task counts as filed by the topmost agent above it, so an epic's children group at
      * the thread that filed the epic.
      */
     readonly bySource: Effect.Effect<
@@ -616,10 +616,13 @@ const make = Effect.gen(function* () {
     `.pipe(failed("bySource"));
     const found = rows.map(toTask);
     const all = new Map(found.map((task) => [task.id as number, task]));
+    const rootOf = (task: Task): number =>
+      task.parent === null || !all.has(task.parent) ? task.id : rootOf(all.get(task.parent)!);
+    const liveRoots = new Set(found.filter((task) => isOpen(task.state)).map(rootOf));
     const groups = new Map<string, Array<Task>>();
     for (const task of found) {
       const source = sourceOf(all, task.id);
-      if (source === null || !sources.has(source)) continue;
+      if (source === null || !sources.has(source) || !liveRoots.has(rootOf(task))) continue;
       groups.set(source, [...(groups.get(source) ?? []), task]);
     }
     return [...groups].map(([threadId, tasks]) => ({ threadId, tasks }));
@@ -694,6 +697,7 @@ const make = Effect.gen(function* () {
       .filter(
         (task) =>
           query.createdBy === undefined ||
+          task.author.kind === "agent" ||
           (task.author.kind === "person" && task.author.name === query.createdBy),
       )
       .filter((task) => {
