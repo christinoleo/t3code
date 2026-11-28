@@ -218,15 +218,18 @@ requeue() {
 # A live worker whose issue, branch and PR have not moved for MAESTRO_STALL_MINUTES is stopped with a
 # retry comment; the next tick finds its issue orphaned and retries it.
 stop_stalls() {
-  local name="$1" live="$2" folder="$3" repo n labels last branch prs age thread
+  local name="$1" live="$2" folder="$3" repo n labels last head branch prs age thread
   repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || return 1
   while read -r n labels; do
     [ -n "$n" ] || continue
     grep -qx "$n" <<<"$live" || continue
     [[ ",$labels," == *",needs-help,"* ]] && continue
     last="$(gh issue view "$n" --json updatedAt --jq .updatedAt)" || continue
-    branch="$(gh api "repos/$repo/branches/task/$n" --jq .commit.commit.committer.date 2>/dev/null)" || branch=""
-    prs="$(gh pr list --head "task/$n" --state all --json updatedAt --jq '.[].updatedAt' 2>/dev/null)" || prs=""
+    # An integration epic's final review works on epic/<n>, not task/<n>.
+    head="task/$n"
+    [[ ",$labels," == *",integration,"* ]] && head="epic/$n"
+    branch="$(gh api "repos/$repo/branches/$head" --jq .commit.commit.committer.date 2>/dev/null)" || branch=""
+    prs="$(gh pr list --head "$head" --state all --json updatedAt --jq '.[].updatedAt' 2>/dev/null)" || prs=""
     last="$(printf '%s\n' "$last" "$branch" "$prs" | grep . | sort | tail -n 1)"
     age="$(jq -rn --arg t "$last" '(now - ($t | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) | floor')" || continue
     [ "$age" -ge $((stall_minutes * 60)) ] || continue
