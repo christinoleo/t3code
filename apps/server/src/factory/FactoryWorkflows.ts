@@ -79,10 +79,7 @@ export const layer = Layer.effect(
         ),
         ciOnMain(MAIN, pullRequests.failedBranchRuns),
         posthogErrors(http, (project) =>
-          settings.getSettings.pipe(
-            Effect.map((all) => all.factory.posthog[project]),
-            Effect.orElseSucceed(() => undefined),
-          ),
+          Effect.map(settings.getSettings, (all) => all.factory.posthog[project]),
         ),
       ],
       enabledProjects: Effect.map(settings.getSettings, enabledProjects),

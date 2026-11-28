@@ -1,5 +1,5 @@
 // Fork-only (christinoleo/t3code#132).
-import type { FactoryPosthog, ProjectId } from "@t3tools/contracts";
+import type { FactoryPosthog, ProjectId, ServerSettingsError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -7,6 +7,8 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { IntakeError, type IntakeReport, type IntakeSource, since, time } from "./IntakeSource.ts";
 
 const LISTED = 100;
+// PostHog dates an issue by its first event, which can be ingested after newer ones were.
+const LATE_ISSUE_MS = 60 * 60 * 1000;
 const PROJECT_URL = /^(https?:\/\/[^/]+)\/project\/([^/?#]+)/;
 
 const Issue = Schema.Struct({
@@ -29,7 +31,7 @@ const CRASH_DATA =
 
 export const posthogErrors = (
   http: HttpClient.HttpClient,
-  configOf: (project: ProjectId) => Effect.Effect<FactoryPosthog | undefined>,
+  configOf: (project: ProjectId) => Effect.Effect<FactoryPosthog | undefined, ServerSettingsError>,
 ): IntakeSource => ({
   id: "posthog-errors",
   trusted: false,
@@ -71,8 +73,12 @@ export const posthogErrors = (
         label: "PostHog issue",
         url: `${origin}/project/${posthogProject}/error-tracking/${issue}`,
       });
+      const issuesFrom = Math.max(
+        time(from) - LATE_ISSUE_MS,
+        time(project.settings.enabledAt ?? from),
+      );
       const fresh = issues.flatMap((issue) =>
-        issue.first_seen !== null && time(issue.first_seen) >= time(from)
+        issue.first_seen !== null && time(issue.first_seen) >= issuesFrom
           ? [{ ...issue, first_seen: issue.first_seen }]
           : [],
       );
@@ -98,9 +104,16 @@ export const posthogErrors = (
             links: [link(spike.issue.id)],
           })),
       ].toSorted((a, b) => time(a.at) - time(b.at));
+      const latest = [from, ...reports.map((report) => report.at)].reduce((a, b) =>
+        time(b) > time(a) ? b : a,
+      );
+      const lastSpike = spikes.at(-1)?.detected_at;
       return {
         reports: reports.map(({ at: _at, ...report }) => report),
-        cursor: reports.at(-1)?.at ?? from,
+        cursor:
+          spikes.length === LISTED && lastSpike !== undefined && time(lastSpike) < time(latest)
+            ? lastSpike
+            : latest,
       };
     },
     Effect.mapError((cause) => new IntakeError({ source: "posthog-errors", cause })),

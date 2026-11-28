@@ -5,6 +5,7 @@ import {
   CodexSettings,
   EasDeviceHostConfig,
   FactoryPosthog,
+  type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
@@ -256,7 +257,7 @@ function mapSecretFieldGroups(
   const factoryPosthog = Object.fromEntries(
     Object.entries(settings.factory.posthog).map(([projectId, posthog]) => [
       projectId,
-      mapFields(posthog, factoryPosthogSecretFields, () => `factory-posthog-${projectId}`),
+      mapFields(posthog, factoryPosthogSecretFields, () => `factory-posthog-${encode(projectId)}`),
     ]),
   ) as ServerSettings["factory"]["posthog"];
 
@@ -386,5 +387,14 @@ export function withoutRedirectedSecrets(
     simlockDeviceHosts: next.simlockDeviceHosts.map((host) =>
       rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
     ),
+    factory: {
+      ...next.factory,
+      posthog: Object.fromEntries(
+        Object.entries(next.factory.posthog).map(([id, posthog]) => [
+          id,
+          rebound(posthog, current.factory.posthog[id as ProjectId], "apiKey", "projectUrl"),
+        ]),
+      ) as ServerSettings["factory"]["posthog"],
+    },
   };
 }

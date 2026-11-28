@@ -1591,7 +1591,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           }),
           sourceControlHostSecretName({ kind: "gitcafe", field: "token", serverHost: null }),
           "usage-limit-source-aHVi",
-          "factory-posthog-alpha",
+          "factory-posthog-YWxwaGE",
         ];
         for (const name of secretNames) {
           assert.isTrue(Option.isSome(yield* store.get(name)), name);
@@ -2070,6 +2070,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           );
         }
       }
+
+      const alpha = ProjectId.make("alpha");
+      const posthog = (fields: { readonly projectUrl?: string; readonly apiKey?: string }) =>
+        service
+          .updateSettings({ factory: { posthog: { [alpha]: fields } } })
+          .pipe(Effect.map((settings) => settings.factory.posthog[alpha]?.apiKey));
+      yield* posthog({ projectUrl: "https://eu.posthog.com/project/42", apiKey: "saved-fixture" });
+      assert.equal(
+        yield* posthog({ projectUrl: "https://eu.posthog.com/project/42/" }),
+        "saved-fixture",
+      );
+      assert.equal(yield* posthog({ projectUrl: "https://elsewhere.test/project/42" }), "");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

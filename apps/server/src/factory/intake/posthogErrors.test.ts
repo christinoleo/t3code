@@ -41,19 +41,23 @@ const spike = (id: string, issueId: string, detected_at: string) => ({
   current_bucket_value: 40,
 });
 
-const posthog = (requests: Array<{ url: string; authorization: string | undefined }>) =>
+const posthog = (
+  requests: Array<{ url: string; authorization: string | undefined }>,
+  listed = {
+    issues: [
+      issue("new", "2026-11-28T10:20:00.000Z"),
+      issue("old", "2026-11-01T00:00:00.000Z"),
+      issue("unseen", null),
+    ],
+    spikes: [
+      spike("s1", "old", "2026-11-28T10:10:00.000Z"),
+      spike("s2", "new", "2026-11-28T10:25:00.000Z"),
+    ],
+  },
+) =>
   HttpClient.make((request) => {
     requests.push({ url: request.url, authorization: request.headers.authorization });
-    const results = request.url.includes("/error_tracking/issues/")
-      ? [
-          issue("new", "2026-11-28T10:20:00.000Z"),
-          issue("old", "2026-11-01T00:00:00.000Z"),
-          issue("unseen", null),
-        ]
-      : [
-          spike("s1", "old", "2026-11-28T10:10:00.000Z"),
-          spike("s2", "new", "2026-11-28T10:25:00.000Z"),
-        ];
+    const results = request.url.includes("/error_tracking/issues/") ? listed.issues : listed.spikes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ results })));
   });
 
@@ -82,6 +86,26 @@ it.effect("PostHog error intake reports new and spiking errors as untrusted cras
     expect(new Set(requests.map((request) => request.authorization))).toEqual(
       new Set(["Bearer phx_secret"]),
     );
+  }),
+);
+
+it.effect("PostHog error intake keeps late issues and spikes past a full page", () =>
+  Effect.gen(function* () {
+    const minute = (n: number) => {
+      const of = (value: number) => String(value).padStart(2, "0");
+      return `2026-11-28T${of(10 + Math.floor((20 + n) / 60))}:${of((20 + n) % 60)}:00.000Z`;
+    };
+    const spikes = Array.from({ length: 100 }, (_, n) => spike(`s${n}`, "old", minute(n + 1)));
+    const polled = yield* posthogErrors(
+      posthog([], {
+        issues: [issue("late", "2026-11-28T10:05:00.000Z"), issue("newest", minute(200))],
+        spikes,
+      }),
+      () => Effect.succeed(config),
+    ).poll({ project, cursor: Option.some("2026-11-28T10:20:00.000Z") });
+
+    expect(polled.reports.map((report) => report.dedupeKey)).toContain("issue/late");
+    expect(polled.cursor).toBe(minute(100));
   }),
 );
 
