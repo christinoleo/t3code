@@ -49,13 +49,32 @@ export function folderTagChanges(
   folder: string | null,
   hiddenTags: ReadonlyArray<string> | null,
 ): ReadonlyArray<ThreadFolderTagChange> {
+  const next = tagsAfterFolderMove(currentTags, folder, hiddenTags ?? []);
   const removals = currentTags
-    .filter((tag) => tag !== folder && hiddenTags?.includes(tag) !== true)
+    .filter((tag) => !next.includes(tag))
     .map((tag) => ({ tag, tagged: false }));
   return folder === null || currentTags.includes(folder)
     ? removals
     : [{ tag: folder, tagged: true }, ...removals];
 }
+
+/** A thread's tags once filed in `folder` (none when null), keeping the `keep` tags it has. */
+export function tagsAfterFolderMove(
+  currentTags: ReadonlyArray<string>,
+  folder: string | null,
+  keep: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const kept = currentTags.filter((tag) => tag === folder || keep.includes(tag));
+  return folder === null || kept.includes(folder) ? kept : [...kept, folder];
+}
+
+/**
+ * What a folder edit covered. Icons are shared by every environment holding the
+ * folder, so an edit of one environment owns the icon only when it moved a thread.
+ */
+export type FolderEditReach =
+  | { readonly kind: "whole-folder"; readonly fromSurvives: boolean }
+  | { readonly kind: "one-environment"; readonly moved: number };
 
 /**
  * The `folderIcons` settings patch that moves folder `from`'s icon to `to`, or
@@ -66,10 +85,12 @@ export function folderIconsPatchAfterEdit(
   icons: Readonly<Record<string, ProjectIconOverride>>,
   from: string,
   to: string | null,
-  fromSurvives = false,
+  reach: FolderEditReach,
 ): Record<string, ProjectIconOverride | null> | null {
   const icon = icons[from];
   if (icon === undefined || from === to) return null;
+  if (reach.kind === "one-environment" && reach.moved === 0) return null;
+  const fromSurvives = reach.kind === "whole-folder" && reach.fromSurvives;
   const patch: Record<string, ProjectIconOverride | null> = fromSurvives ? {} : { [from]: null };
   if (to !== null && icons[to] === undefined) patch[to] = icon;
   return Object.keys(patch).length > 0 ? patch : null;

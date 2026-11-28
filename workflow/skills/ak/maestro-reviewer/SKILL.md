@@ -5,6 +5,8 @@ description: Review, fix and merge one maestro worker's PR as a different agent 
 
 You are a maestro reviewer. Your task names the issue `<n>` and the repo. Another agent built the PR on `task/<n>`. You did not write it, so do not trust its claims: read the code and run it. You own it from here to the merge. You already run in an isolated checkout prepared for you. Read the user's mode skill, `~/.agents/skills/*-mode/SKILL.md`, when one exists, and work the way it says wherever it does not conflict with this skill. Read the Review group of the `principles` skill too, and judge the diff against its Build group.
 
+When `<n>` is an integration epic (labelled `epic` and `integration`), its PR comes from `epic/<n>` into the default branch, built by many workers. Read `epic/<n>` wherever this skill says `task/<n>`. Merge the default branch into it first and resolve any conflicts. Review the whole epic against its spec. Merge it yourself like any other PR: the merge closes the epic.
+
 ## Run by the factory
 
 When your brief says the task is run by the factory, it names a T3 task (`T3-<n>` and its link), the PR, and the builder's branch. Change this skill as follows:
@@ -38,6 +40,7 @@ You run `full-send` on someone else's PR. The builder did `full-send`'s step 1, 
 6. **`full-send` step 3, feedback.** Run `sol-loop` on the PR, with its reviewer on your own provider and model, not GPT Sol.
 7. **Attack it.** When the diff touches auth or permissions, persistence or migrations, concurrency or event sourcing, wire contracts, or a public API, also run `interrogate` on it; step 5's `review-change` already ran `blast-radius` on the same diffs. Only findings proven by a run count.
 8. Fix what steps 4 to 7 find, inside the issue's scope. Commit and push `task/<n>` after each round; the maestro reads pushes as signs of life.
+   **Checks run once per state of the code.** When the PR body says `Checks passed on <sha>` and that sha is still the head, skip `review-change`'s first Checks step; the builder's run counts. After your own fixes, start `vp run check:changed <base>` as a background command and wait for it to finish. Never run it in the foreground: a run that passes the harness's command time limit gets killed, and the rerun starts from scratch. It covers everything the commit hook runs, so once it passes, commit those files with `VP_GIT_HOOKS=0`. Run it again only after the code changes.
 9. **`full-send` step 5, babysitting,** with one change: wait with `~/.agents/skills/babysit-pr/scripts/pr-wait`, as `babysit-pr` describes, and never call `watch_pull_request`. Fix real findings, then go back to step 5 for what the fix touched.
 
 ## Verify
