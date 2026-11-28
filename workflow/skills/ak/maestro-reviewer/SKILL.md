@@ -18,7 +18,7 @@ When your brief says the task is run by the factory, it names a T3 task (`T3-<n>
 - **Give up, ask for help, settle and the final message** are replaced by one report through `t3_submit_output`. Its `outcome` is one of:
   - `approve`, when nothing you found is left open and the PR is ready to merge;
   - `changes`, with the `requests` you could not fix yourself;
-  - `needs-you`, with the `question` only Leo can answer, as Decide or escalate names;
+  - `needs-you`, with the `question` only Leo can answer, as Decide or escalate and [Self-improvement tasks](#self-improvement-tasks) name;
   - `gave-up`, with `why`.
 
   Every report carries `decisions`, as `{ what, why, alternative }`. Do not settle your thread; the factory settles it once the task is done.
@@ -83,6 +83,15 @@ Follow `maestro`'s [Decide or escalate](../maestro/SKILL.md#decide-or-escalate).
 gh issue edit <n> --add-label needs-help
 gh issue comment <n> --body "<what needs a decision, and what you would do>"
 ```
+
+### Self-improvement tasks
+
+A task labelled `self-improvement` is the factory changing itself. Before you merge or approve one, ask for help when its diff does either of these:
+
+- deletes or loosens a test, lint, hook or CI step: a removed or skipped test, a weaker assertion, a disabled or downgraded rule, a new suppression, a hook or CI job that no longer runs;
+- changes the factory's own code: how it dispatches and runs tasks (`apps/server/src/factory/`, `apps/server/src/workflows/`, `maestro/queue.sh`), the merge rule (this skill's Verify and Merge sections, the factory's merge step), or what agents may do (permissions, `bypassPermissions`, guarded RPC scopes).
+
+Ask even when the change is right; Leo decides these. Name the check or rule it loosens or the factory code it changes, and say whether you would merge it. When a `Leo's answer` line or a reply on the issue approves it, go on as usual. Everything else a self-improvement changes, such as skills, `CLAUDE.md`, `AGENTS.md`, or new or stricter lints, tests and types, merges through the normal review.
 
 ## Log what you caught
 

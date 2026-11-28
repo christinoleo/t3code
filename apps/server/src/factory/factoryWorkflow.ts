@@ -8,6 +8,7 @@ import {
   type TaskState,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,6 +31,7 @@ import {
 import { choosePlacement, HERE, type Machine, Placed, type Placement } from "./FactoryPlacement.ts";
 import type { FactoryProject } from "./FactorySettings.ts";
 import {
+  AttemptVersion,
   displayKey,
   type FactoryTasks,
   type Phase,
@@ -71,12 +73,14 @@ export interface FactoryDeps {
     readonly from: string;
   }) => Effect.Effect<void, Error>;
   readonly intake: ReadonlyArray<FactoryIntake.IntakeSource>;
+  readonly version: Effect.Effect<AttemptVersion>;
 }
 
 const Projects = Schema.Array(
   Schema.Struct({ id: ProjectId, scope: Schema.String, settings: FactoryProjectSettings }),
 );
 const Ready = Schema.Array(TaskRun);
+const Started = Schema.Struct({ at: Schema.String, version: AttemptVersion });
 
 const Brief = Schema.Struct({
   key: Schema.String,
@@ -287,6 +291,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
       const record = Effect.fnUntraced(function* (
         name: string,
         phase: Phase,
+        started: typeof Started.Type,
         thread: AgentThread | undefined,
         outcome: "succeeded" | "failed" | "needs-you",
         failure: "infra" | "agent" | null,
@@ -304,6 +309,8 @@ const taskWorkflow = (deps: FactoryDeps) =>
           outcome,
           failure,
           detail,
+          startedAt: started.at,
+          version: started.version,
         });
         const decider =
           thread === undefined ? by : { kind: "agent" as const, threadId: thread.threadId };
@@ -435,6 +442,14 @@ const taskWorkflow = (deps: FactoryDeps) =>
           const nth = (attempts[kind] ?? 0) + 1;
           attempts[kind] = nth;
           const name = `${kind}/${nth}`;
+          const started = yield* step(
+            `${name}/started`,
+            { returns: Started },
+            Effect.all({
+              at: Effect.map(DateTime.now, DateTime.formatIso),
+              version: deps.version,
+            }),
+          );
           const tried = yield* agent.try(name, launch(facts, at));
           if (tried.thread !== undefined) threads.push(tried.thread);
           let detail: string;
@@ -452,6 +467,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             yield* record(
               name,
               kind,
+              started,
               tried.thread,
               "failed",
               infra ? "infra" : "agent",
@@ -464,6 +480,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             yield* record(
               name,
               kind,
+              started,
               tried.thread,
               judged._tag === "done"
                 ? "succeeded"

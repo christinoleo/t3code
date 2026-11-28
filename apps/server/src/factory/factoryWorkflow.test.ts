@@ -32,6 +32,7 @@ import type { IntakeSource } from "./intake/IntakeSource.ts";
 import type { MirrorIssues } from "./TrackerMirror.ts";
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
+const VERSION = { server: "server-sha", skills: "skills-sha" };
 // The engine's clock runs as fast as the test lets it, so a busy machine passes hours between
 // two steps. Only a test about a timeout gets a short one.
 const PATIENT = { buildTimeoutMinutes: 525_600, reviewTimeoutMinutes: 525_600 };
@@ -109,6 +110,7 @@ const depsOver = (
   baseTouchedSinceFork,
   ensureBranch,
   intake: [],
+  version: Effect.succeed(VERSION),
 });
 
 const tickAt = (minute: number) =>
@@ -268,6 +270,11 @@ it.effect("a ready task is built, reviewed and merged by one run, then ends Done
       ["build", "succeeded", "thread-build/1"],
       ["review", "succeeded", "thread-review/1"],
     ]);
+    for (const entry of entries) {
+      if (entry.type !== "attempt") continue;
+      expect(entry.version).toEqual(VERSION);
+      expect(Date.parse(entry.startedAt!)).toBeLessThanOrEqual(Date.parse(entry.at));
+    }
     expect(
       entries.flatMap((entry) =>
         entry.type === "decision" ? [[entry.decision.what, entry.by]] : [],
