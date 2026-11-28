@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { posthogErrors } from "./posthogErrors.ts";
@@ -27,110 +26,146 @@ const settings = factoryProjectSettingsOf(
 const project = { id: ProjectId.make("alpha"), scope: "alpha", settings };
 const config = { projectUrl: "https://eu.posthog.com/project/42/dashboard", apiKey: "phx_secret" };
 
-const issue = (id: string, first_seen: string | null) => ({
+const names = new Map<string, string>();
+const issue = (name: string, createdAt: string, first_seen: string | null = createdAt) => {
+  const time = Date.parse(createdAt).toString(16).padStart(12, "0");
+  const id = `${time.slice(0, 8)}-${time.slice(8)}-0000-0000-${String(names.size).padStart(12, "0")}`;
+  names.set(id, name);
+  return {
+    id,
+    status: "active",
+    name: `TypeError ${name}`,
+    description: `Cannot read ${name}`,
+    first_seen,
+  };
+};
+type Issue = ReturnType<typeof issue>;
+const spike = (id: string, of: Issue, detected_at: string) => ({
   id,
-  status: "active",
-  name: `TypeError ${id}`,
-  description: `Cannot read ${id}`,
-  first_seen,
-});
-const spike = (id: string, issueId: string, detected_at: string) => ({
-  id,
-  issue: { id: issueId, name: `TypeError ${issueId}`, description: null },
+  issue: { id: of.id, name: of.name, description: null },
   detected_at,
   computed_baseline: 2.5,
   current_bucket_value: 40,
 });
+type Spike = ReturnType<typeof spike>;
+const keyOf = (report: { readonly dedupeKey: string }) =>
+  report.dedupeKey.replace(/^issue\/(.+)$/, (_, id: string) => `issue/${names.get(id)}`);
 
+/** Lists the way PostHog does: issues newest created first, spikes oldest first from `date_from`. */
 const posthog = (
-  requests: Array<{ url: string; authorization: string | undefined }>,
-  listed = {
-    issues: [
-      issue("new", "2026-11-28T10:20:00.000Z"),
-      issue("old", "2026-11-01T00:00:00.000Z"),
-      issue("unseen", null),
-      issue("ahead", "2026-11-29T00:00:00.000Z"),
-    ],
-    spikes: [
-      spike("s1", "old", "2026-11-28T10:10:00.000Z"),
-      spike("s2", "new", "2026-11-28T10:25:00.000Z"),
-      spike("s3", "new", "2026-11-28T11:30:00.000Z"),
-    ],
-  },
+  listed: { issues: Array<Issue>; spikes: Array<Spike> },
+  requests: Array<{ url: string; authorization: string | undefined }> = [],
 ) =>
   HttpClient.make((request) => {
     requests.push({ url: request.url, authorization: request.headers.authorization });
-    const results = request.url.includes("/error_tracking/issues/") ? listed.issues : listed.spikes;
+    const url = new URL(request.url);
+    const limit = Number(url.searchParams.get("limit"));
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    const results = url.pathname.endsWith("/issues/")
+      ? listed.issues.toSorted((a, b) => b.id.localeCompare(a.id)).slice(0, limit)
+      : listed.spikes
+          .filter(
+            (each) =>
+              Date.parse(each.detected_at) >= Date.parse(url.searchParams.get("date_from")!),
+          )
+          .toSorted((a, b) => Date.parse(a.detected_at) - Date.parse(b.detected_at))
+          .slice(offset, offset + limit);
     return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ results })));
   });
 
 it.effect("PostHog error intake reports new and spiking errors as untrusted crash data", () =>
   Effect.gen(function* () {
+    const fresh = issue("new", "2026-11-28T10:20:00.000Z");
+    const old = issue("old", "2026-11-01T00:00:00.000Z");
     const requests: Array<{ url: string; authorization: string | undefined }> = [];
-    const source = posthogErrors(posthog(requests), () => Effect.succeed(config));
-    yield* TestClock.setTime(Date.parse("2026-11-28T12:00:00.000Z"));
+    const source = posthogErrors(
+      posthog(
+        {
+          issues: [fresh, old, issue("unseen", "2026-11-28T10:30:00.000Z", null)],
+          spikes: [
+            spike("s1", old, "2026-11-28T10:10:00.000Z"),
+            spike("s2", fresh, "2026-11-28T10:25:00.000Z"),
+            spike("s3", fresh, "2026-11-28T11:30:00.000Z"),
+          ],
+        },
+        requests,
+      ),
+      () => Effect.succeed({ ...config, projectUrl: "https://eu.posthog.com/project/9/../42/x" }),
+    );
 
     const first = yield* source.poll({ project, cursor: Option.none() });
     const again = yield* source.poll({ project, cursor: Option.fromUndefinedOr(first.cursor) });
 
     expect(source.trusted).toBe(false);
-    expect(first.reports.map((report) => report.dedupeKey)).toEqual([
-      "spike/s1",
-      "issue/new",
-      "spike/s3",
-      "issue/ahead",
-    ]);
+    expect(first.reports.map(keyOf)).toEqual(["spike/s1", "issue/new", "issue/unseen", "spike/s3"]);
     expect(first.reports[1]!.links).toEqual([
-      { label: "PostHog issue", url: "https://eu.posthog.com/project/42/error-tracking/new" },
+      {
+        label: "PostHog issue",
+        url: `https://eu.posthog.com/project/42/error-tracking/${fresh.id}`,
+      },
     ]);
-    expect(first.cursor).toBe("2026-11-28T11:30:00.000Z");
-    expect(again.reports.map((report) => report.dedupeKey)).toEqual(["spike/s3", "issue/ahead"]);
+    expect(again.reports.map(keyOf)).toEqual(["issue/unseen", "spike/s3"]);
     expect(JSON.stringify([first, again])).not.toContain("phx_secret");
-    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
-      "/api/projects/42/error_tracking/issues/",
-      "/api/projects/42/error_tracking/spike_events/",
-      "/api/projects/42/error_tracking/issues/",
-      "/api/projects/42/error_tracking/spike_events/",
-    ]);
+    expect(new Set(requests.map((request) => new URL(request.url).pathname))).toEqual(
+      new Set([
+        "/api/projects/42/error_tracking/issues/",
+        "/api/projects/42/error_tracking/spike_events/",
+      ]),
+    );
     expect(new Set(requests.map((request) => request.authorization))).toEqual(
       new Set(["Bearer phx_secret"]),
     );
   }),
 );
 
-it.effect("PostHog error intake keeps late issues and spikes past a full page", () =>
+it.effect("PostHog error intake files late, crowded and in-flight reports on a later poll", () =>
   Effect.gen(function* () {
-    const minute = (n: number) => {
-      const of = (value: number) => String(value).padStart(2, "0");
-      return `2026-11-28T${of(10 + Math.floor((20 + n) / 60))}:${of((20 + n) % 60)}:00.000Z`;
+    const old = issue("old", "2026-11-01T00:00:00.000Z");
+    const listed = {
+      issues: [old],
+      spikes: [
+        ...Array.from({ length: 150 }, (_, n) => spike(`crowd${n}`, old, "2026-11-28T11:00:00Z")),
+        spike("after", old, "2026-11-28T12:00:00.000Z"),
+      ],
     };
-    yield* TestClock.setTime(Date.parse("2026-11-29T00:00:00.000Z"));
-    const spikes = Array.from({ length: 100 }, (_, n) => spike(`s${n}`, "old", minute(n + 1)));
-    const polled = yield* posthogErrors(
-      posthog([], {
-        issues: [issue("late", "2026-11-28T10:05:00.000Z"), issue("newest", minute(200))],
-        spikes,
-      }),
-      () => Effect.succeed(config),
-    ).poll({ project, cursor: Option.some("2026-11-28T10:20:00.000Z") });
+    const source = posthogErrors(posthog(listed), () => Effect.succeed(config));
+    const filed = new Set<string>();
+    let cursor = Option.none<string>();
+    const poll = Effect.gen(function* () {
+      const polled = yield* source.poll({ project, cursor });
+      for (const report of polled.reports) filed.add(keyOf(report));
+      cursor = Option.fromUndefinedOr(polled.cursor);
+    });
 
-    expect(polled.reports.map((report) => report.dedupeKey)).toContain("issue/late");
-    expect(polled.cursor).toBe(minute(100));
+    yield* poll;
+    listed.issues.push(issue("offline", "2026-11-28T14:00:00.000Z", "2026-11-28T11:00:00.000Z"));
+    listed.spikes.push(spike("inflight", old, "2026-11-28T12:00:01.000Z"));
+    yield* poll;
+
+    expect(filed.size).toBe(153);
+    expect([...filed].filter((key) => !key.startsWith("spike/crowd"))).toEqual([
+      "spike/after",
+      "spike/inflight",
+      "issue/offline",
+    ]);
   }),
 );
 
-it.effect("PostHog error intake reports nothing and logs why without a key", () => {
+it.effect.each([
+  { apiKey: "", why: /no PostHog project URL and API key/ },
+  { apiKey: "phx_sec\nret", why: /API key has characters no key has/ },
+])("PostHog error intake sends nothing and logs why with the key $apiKey", ({ apiKey, why }) => {
   const logged: Array<unknown> = [];
   const logger = Logger.make(({ message }) => logged.push(message));
   const requests: Array<{ url: string; authorization: string | undefined }> = [];
   return Effect.gen(function* () {
-    const polled = yield* posthogErrors(posthog(requests), () =>
-      Effect.succeed({ ...config, apiKey: "" }),
+    const polled = yield* posthogErrors(posthog({ issues: [], spikes: [] }, requests), () =>
+      Effect.succeed({ ...config, apiKey }),
     ).poll({ project, cursor: Option.none() });
 
     expect(polled).toEqual({ reports: [], cursor: undefined });
     expect(requests).toEqual([]);
-    expect(String(logged.flat())).toMatch(/no PostHog project URL and API key/);
+    expect(String(logged.flat())).toMatch(why);
   }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
 });
 
