@@ -33,11 +33,11 @@ When the factory files your retro after an integration epic merges, there is no 
 
 Judge them with the `review-change`, `verify` and `principles` skills. There is no score to compute.
 
-File each improvement with `create_issue` on the project's `t3` tracker as a build task labelled `self-improvement`, or a `kind/task` for one only Leo can do. It stays Ready, and the queue builds it through the normal build and review. The epic's digest lists every task you file.
+File each improvement with `create_issue` on the project's `t3` tracker, labelled `self-improvement`: a build task, which stays Ready for the queue to build through the normal build and review, or a `kind/task` for one only Leo can do. The epic's digest lists every task you file with that label.
 
 ### A repeated mistake
 
-When a mistake class in the log has 2 catches or more, and no `maestro: fixed` comment since its last catch, file one task for it. Its body names the class and its catches, and carries this ladder:
+When a mistake class in the log has 2 catches or more, no `maestro: fixed` comment since its last catch, and no `self-improvement` task already filed for it since that catch, file one task for it. Its body names the class and its catches, and carries this ladder:
 
 > Take the first step that works:
 >
@@ -46,11 +46,11 @@ When a mistake class in the log has 2 catches or more, and no `maestro: fixed` c
 > 3. Add one test at the lowest layer, shown failing on main without the fix.
 > 4. Otherwise add nothing, and keep logging the class.
 >
-> Do not add a written rule to `CLAUDE.md` or `AGENTS.md`. Name the class in the guard you add (the type's or helper's doc comment, the lint's message, the test's title), so a later retro can find and prune it.
+> When a step lands, comment `maestro: fixed <class> in <PR url>` on the mistake log. Do not add a written rule to `CLAUDE.md` or `AGENTS.md`. Name the class in the guard you add (the type's or helper's doc comment, the lint's message, the test's title), so a later retro can find and prune it.
 
 ### Pruning
 
-File one task, labelled `self-improvement`, to delete:
+When anything below qualifies, file one task, labelled `self-improvement`, to delete:
 
 - each guard whose class has no `maestro: caught` comment in the last 3 merged epics;
 - each lint that is suppressed in the code more often than the fixes it led to.
