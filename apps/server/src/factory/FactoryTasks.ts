@@ -56,6 +56,12 @@ export interface Task {
   readonly closedAt: string | null;
 }
 
+export const AttemptVersion = Schema.Struct({
+  server: Schema.NullOr(Schema.String),
+  skills: Schema.NullOr(Schema.String),
+});
+export type AttemptVersion = typeof AttemptVersion.Type;
+
 const entryFields = { id: Schema.String, at: Schema.String, by: Actor };
 /** Append-only. */
 export const TaskEntry = Schema.Union([
@@ -79,6 +85,8 @@ export const TaskEntry = Schema.Union([
     outcome: Schema.Literals(["succeeded", "failed", "needs-you"]),
     failure: Schema.NullOr(Schema.Literals(["infra", "agent"])),
     detail: Schema.String,
+    startedAt: Schema.optional(Schema.String),
+    version: Schema.optional(AttemptVersion),
   }),
   Schema.Struct({
     type: Schema.Literal("state"),
@@ -92,7 +100,7 @@ export type TaskEntry = typeof TaskEntry.Type;
 const decodeEntry = Schema.decodeUnknownSync(TaskEntry);
 
 export type Phase = Extract<TaskEntry, { type: "attempt" }>["phase"];
-export type AttemptRecord = Omit<Extract<TaskEntry, { type: "attempt" }>, "id" | "at">;
+export type AttemptRecord = Required<Omit<Extract<TaskEntry, { type: "attempt" }>, "id" | "at">>;
 export type DecisionRecord = Omit<Extract<TaskEntry, { type: "decision" }>, "id" | "at">;
 
 export interface TaskDraft {

@@ -1,11 +1,15 @@
+import * as NodeOS from "node:os";
+
 import { CommandId, factoryProjectSettingsOf, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import { HttpClient } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import packageJson from "../../package.json" with { type: "json" };
 import { readFeedbackReports } from "../feedback/FeedbackList.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -16,6 +20,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { sourceCheckoutConfig } from "../sourceUpdate/sourceCheckout.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { BuiltInWorkflows } from "../workflows/builtIn.ts";
@@ -46,6 +51,16 @@ export const layer = Layer.effect(
         result.stdout.trim(),
       );
     const git = gitFor("factory.baseTouchedSinceFork");
+    const head = (cwd: string) =>
+      gitFor("factory.version")(cwd, ["rev-parse", "HEAD"]).pipe(
+        Effect.map((sha) => (sha === "" ? null : sha)),
+        Effect.orElseSucceed(() => null),
+      );
+    const server = yield* Option.match(yield* sourceCheckoutConfig, {
+      onNone: () => Effect.succeed(`v${packageJson.version}`),
+      onSome: head,
+    });
+    const skills = (yield* Path.Path).join(NodeOS.homedir(), ".agents", "skills", "maestro-worker");
     const files = (listed: string) => listed.split("\n").filter((file) => file !== "");
     const services = yield* Effect.context<
       | HostResources.HostResources
@@ -82,6 +97,7 @@ export const layer = Layer.effect(
           Effect.map(settings.getSettings, (all) => all.factory.posthog[project]),
         ),
       ],
+      version: Effect.map(head(skills), (commit) => ({ server, skills: commit })),
       enabledProjects: Effect.map(settings.getSettings, enabledProjects),
       projectSettings: (project) =>
         Effect.map(settings.getSettings, (all) => factoryProjectSettingsOf(all, project)),
