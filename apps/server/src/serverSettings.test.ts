@@ -2076,7 +2076,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         service
           .updateSettings({ factory: { posthog: { [alpha]: fields } } })
           .pipe(Effect.map((settings) => settings.factory.posthog[alpha]?.apiKey));
-      yield* posthog({ projectUrl: "https://eu.posthog.com/project/42", apiKey: "saved-fixture" });
+      yield* posthog({ apiKey: "saved-fixture" });
+      assert.equal(
+        yield* posthog({ projectUrl: "https://eu.posthog.com/project/42" }),
+        "saved-fixture",
+      );
       assert.equal(
         yield* posthog({ projectUrl: "https://eu.posthog.com/project/42/" }),
         "saved-fixture",

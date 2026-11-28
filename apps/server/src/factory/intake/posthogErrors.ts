@@ -1,5 +1,6 @@
 // Fork-only (christinoleo/t3code#132).
 import type { FactoryPosthog, ProjectId, ServerSettingsError } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -9,6 +10,8 @@ import { IntakeError, type IntakeReport, type IntakeSource, since, time } from "
 const LISTED = 100;
 // PostHog dates an issue by its first event, which can be ingested after newer ones were.
 const LATE_ISSUE_MS = 60 * 60 * 1000;
+// A spike this soon after its issue first appeared is the issue's own report.
+const FIRST_BURST_MS = 60 * 60 * 1000;
 const PROJECT_URL = /^(https?:\/\/[^/]+)\/project\/([^/?#]+)/;
 
 const Issue = Schema.Struct({
@@ -82,7 +85,17 @@ export const posthogErrors = (
           ? [{ ...issue, first_seen: issue.first_seen }]
           : [],
       );
-      const isNew = new Set(fresh.map((issue) => issue.id));
+      const firstSeen = new Map(
+        issues.flatMap((issue) =>
+          issue.first_seen !== null && time(issue.first_seen) >= issuesFrom
+            ? [[issue.id, time(issue.first_seen)] as const]
+            : [],
+        ),
+      );
+      const isFirstBurst = (spike: typeof Spike.Type) => {
+        const first = firstSeen.get(spike.issue.id);
+        return first !== undefined && time(spike.detected_at) - first < FIRST_BURST_MS;
+      };
       const reports: ReadonlyArray<IntakeReport & { readonly at: string }> = [
         ...fresh.map((issue) => ({
           at: issue.first_seen,
@@ -95,7 +108,7 @@ export const posthogErrors = (
           links: [link(issue.id)],
         })),
         ...spikes
-          .filter((spike) => !isNew.has(spike.issue.id) && time(spike.detected_at) >= time(from))
+          .filter((spike) => !isFirstBurst(spike) && time(spike.detected_at) >= time(from))
           .map((spike) => ({
             at: spike.detected_at,
             dedupeKey: `spike/${spike.id}`,
@@ -104,8 +117,9 @@ export const posthogErrors = (
             links: [link(spike.issue.id)],
           })),
       ].toSorted((a, b) => time(a.at) - time(b.at));
+      const now = yield* DateTime.now;
       const latest = [from, ...reports.map((report) => report.at)].reduce((a, b) =>
-        time(b) > time(a) ? b : a,
+        time(b) > time(a) && time(b) <= DateTime.toEpochMillis(now) ? b : a,
       );
       const lastSpike = spikes.at(-1)?.detected_at;
       return {

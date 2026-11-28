@@ -390,10 +390,16 @@ export function withoutRedirectedSecrets(
     factory: {
       ...next.factory,
       posthog: Object.fromEntries(
-        Object.entries(next.factory.posthog).map(([id, posthog]) => [
-          id,
-          rebound(posthog, current.factory.posthog[id as ProjectId], "apiKey", "projectUrl"),
-        ]),
+        Object.entries(next.factory.posthog).map(([id, posthog]) => {
+          const previous = current.factory.posthog[id as ProjectId];
+          // The key and URL save from separate rows, so a key saved first has no address yet.
+          return [
+            id,
+            previous?.projectUrl === ""
+              ? posthog
+              : rebound(posthog, previous, "apiKey", "projectUrl"),
+          ];
+        }),
       ) as ServerSettings["factory"]["posthog"],
     },
   };

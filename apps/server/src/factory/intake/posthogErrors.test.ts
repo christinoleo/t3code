@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { posthogErrors } from "./posthogErrors.ts";
@@ -48,10 +49,12 @@ const posthog = (
       issue("new", "2026-11-28T10:20:00.000Z"),
       issue("old", "2026-11-01T00:00:00.000Z"),
       issue("unseen", null),
+      issue("ahead", "2026-11-29T00:00:00.000Z"),
     ],
     spikes: [
       spike("s1", "old", "2026-11-28T10:10:00.000Z"),
       spike("s2", "new", "2026-11-28T10:25:00.000Z"),
+      spike("s3", "new", "2026-11-28T11:30:00.000Z"),
     ],
   },
 ) =>
@@ -65,17 +68,23 @@ it.effect("PostHog error intake reports new and spiking errors as untrusted cras
   Effect.gen(function* () {
     const requests: Array<{ url: string; authorization: string | undefined }> = [];
     const source = posthogErrors(posthog(requests), () => Effect.succeed(config));
+    yield* TestClock.setTime(Date.parse("2026-11-28T12:00:00.000Z"));
 
     const first = yield* source.poll({ project, cursor: Option.none() });
     const again = yield* source.poll({ project, cursor: Option.fromUndefinedOr(first.cursor) });
 
     expect(source.trusted).toBe(false);
-    expect(first.reports.map((report) => report.dedupeKey)).toEqual(["spike/s1", "issue/new"]);
+    expect(first.reports.map((report) => report.dedupeKey)).toEqual([
+      "spike/s1",
+      "issue/new",
+      "spike/s3",
+      "issue/ahead",
+    ]);
     expect(first.reports[1]!.links).toEqual([
       { label: "PostHog issue", url: "https://eu.posthog.com/project/42/error-tracking/new" },
     ]);
-    expect(first.cursor).toBe("2026-11-28T10:20:00.000Z");
-    expect(again.reports.map((report) => report.dedupeKey)).toEqual(["issue/new"]);
+    expect(first.cursor).toBe("2026-11-28T11:30:00.000Z");
+    expect(again.reports.map((report) => report.dedupeKey)).toEqual(["spike/s3", "issue/ahead"]);
     expect(JSON.stringify([first, again])).not.toContain("phx_secret");
     expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
       "/api/projects/42/error_tracking/issues/",
@@ -95,6 +104,7 @@ it.effect("PostHog error intake keeps late issues and spikes past a full page", 
       const of = (value: number) => String(value).padStart(2, "0");
       return `2026-11-28T${of(10 + Math.floor((20 + n) / 60))}:${of((20 + n) % 60)}:00.000Z`;
     };
+    yield* TestClock.setTime(Date.parse("2026-11-29T00:00:00.000Z"));
     const spikes = Array.from({ length: 100 }, (_, n) => spike(`s${n}`, "old", minute(n + 1)));
     const polled = yield* posthogErrors(
       posthog([], {
