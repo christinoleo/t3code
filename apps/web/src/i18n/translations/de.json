@@ -13429,5 +13429,16 @@
   "9af3cd9b74d3d3f0": "Die Seite des Projekts in PostHog, wie sie in der Adressleiste steht.",
   "9ecb571ec7eff943": "PostHog-API-Schlüssel",
   "5e75fefe7577669d": "Ein persönlicher API-Schlüssel mit Lesezugriff auf Error Tracking. Er bleibt auf diesem Server.",
-  "32997eb004b3ed33": "PostHog-API-Schlüssel löschen"
+  "32997eb004b3ed33": "PostHog-API-Schlüssel löschen",
+  "85ed53cf59aca1fd": "Bereit",
+  "7943971f901ca8a1": "Wird gebaut",
+  "f2b7b96860f17f47": "Im Review",
+  "fa184d85bd215642": "Braucht dich",
+  "2241fcd0f9be20b3": "Erledigt",
+  "3fa325970c03989f": "Verworfen",
+  "81c4e7e5e3858a12": "Factory",
+  "ddd2ad83edd89ed7": "einem anderen Rechner",
+  "62aaa59afc4ec2bb": "Dieser Client erreicht {label} nicht.",
+  "4fcb4ad9f3985563": "Thread des Workers öffnen",
+  "1e8d8d5a2ede3669": "Factory"
 }

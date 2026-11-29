@@ -13423,5 +13423,16 @@
   "9af3cd9b74d3d3f0": "La página del proyecto en PostHog, tal como aparece en la barra de direcciones.",
   "9ecb571ec7eff943": "Clave de API de PostHog",
   "5e75fefe7577669d": "Una clave de API personal con acceso de lectura al seguimiento de errores. Se queda en este servidor.",
-  "32997eb004b3ed33": "Borrar la clave de API de PostHog"
+  "32997eb004b3ed33": "Borrar la clave de API de PostHog",
+  "85ed53cf59aca1fd": "Lista",
+  "7943971f901ca8a1": "En construcción",
+  "f2b7b96860f17f47": "En revisión",
+  "fa184d85bd215642": "Te necesita",
+  "2241fcd0f9be20b3": "Hecha",
+  "3fa325970c03989f": "Descartada",
+  "81c4e7e5e3858a12": "Factory",
+  "ddd2ad83edd89ed7": "otra máquina",
+  "62aaa59afc4ec2bb": "Este cliente no puede llegar a {label}.",
+  "4fcb4ad9f3985563": "Abrir el hilo del worker",
+  "1e8d8d5a2ede3669": "Factory"
 }

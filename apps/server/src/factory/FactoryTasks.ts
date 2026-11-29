@@ -138,7 +138,7 @@ export interface TaskQuery {
   readonly state: "open" | "closed" | "all";
   /** Labels a task must carry, every one of them, the derived ones included. */
   readonly labels?: ReadonlyArray<string> | undefined;
-  /** Only tasks this person filed. */
+  /** Only tasks this person filed, or any agent thread did: agents act for the one viewer. */
   readonly createdBy?: string | undefined;
   readonly sort?: "updated" | "created" | undefined;
   readonly limit: number;
@@ -207,6 +207,15 @@ export class FactoryTasks extends Context.Service<
       TaskStoreError
     >;
     readonly relations: (id: TaskId) => Effect.Effect<TaskRelations, TaskError>;
+    /**
+     * Every agent thread with open work it filed, and that work's tasks oldest first: each tree
+     * with an open task in it, its closed tasks included. A task counts as filed by the topmost agent above it, so an epic's children group at
+     * the thread that filed the epic.
+     */
+    readonly bySource: Effect.Effect<
+      ReadonlyArray<{ readonly threadId: string; readonly tasks: ReadonlyArray<Task> }>,
+      TaskStoreError
+    >;
     readonly update: (id: TaskId, patch: TaskPatch, by: Actor) => Effect.Effect<Task, TaskError>;
     readonly comment: (id: TaskId, body: string, by: Actor) => Effect.Effect<TaskEntry, TaskError>;
     /** The lifecycle's only gate: refuses a move the table forbids for this actor. */
@@ -262,6 +271,14 @@ const TaskRow = Schema.Struct({
   comment_count: Schema.Int,
 });
 const decodeTaskRow = Schema.decodeUnknownSync(TaskRow);
+const decodeChainRow = Schema.decodeUnknownSync(
+  Schema.Struct({
+    id: Schema.Int,
+    parent_id: Schema.NullOr(TaskId),
+    state: TaskState,
+    author_json: ActorJson,
+  }),
+);
 const encodeExternal = Schema.encodeSync(Schema.fromJsonString(ExternalIssue));
 const NEVER_MIRRORED = -1;
 
@@ -546,6 +563,69 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const sourceOf = (
+    withAncestors: ReadonlyMap<number, Pick<Task, "parent" | "author">>,
+    id: number,
+  ) => {
+    let source: string | null = null;
+    for (
+      let at = withAncestors.get(id);
+      at !== undefined;
+      at = at.parent === null ? undefined : withAncestors.get(at.parent)
+    ) {
+      if (at.author.kind === "agent") source = at.author.threadId;
+    }
+    return source;
+  };
+
+  const bySource: FactoryTasks["Service"]["bySource"] = Effect.gen(function* () {
+    const chains = yield* sql`
+      WITH RECURSIVE up(id) AS (
+        SELECT id FROM factory_tasks WHERE state IN ${sql.in(OPEN_STATES)}
+        UNION SELECT t.parent_id FROM factory_tasks t JOIN up ON t.id = up.id
+        WHERE t.parent_id IS NOT NULL
+      )
+      SELECT id, parent_id, state, author_json FROM factory_tasks WHERE id IN (SELECT id FROM up)
+    `.pipe(failed("bySource"));
+    const links = new Map(
+      chains
+        .map((row) => decodeChainRow(row))
+        .map((row) => [
+          row.id,
+          { parent: row.parent_id, author: row.author_json, state: row.state },
+        ]),
+    );
+    const rootOf = (id: number): number => {
+      const parent = links.get(id)?.parent ?? null;
+      return parent === null ? id : rootOf(parent);
+    };
+    const open = [...links]
+      .filter(([, row]) => isOpen(row.state))
+      .flatMap(([id]) => {
+        const source = sourceOf(links, id);
+        return source === null ? [] : [{ source, root: rootOf(id) }];
+      });
+    if (open.length === 0) return [];
+    const sources = new Set(open.map((task) => task.source));
+    const roots = new Set(open.map((task) => task.root));
+    const rows = yield* sql`
+      WITH RECURSIVE down(id) AS (
+        SELECT id FROM factory_tasks WHERE id IN ${sql.in([...roots])}
+        UNION SELECT c.id FROM factory_tasks c JOIN down ON c.parent_id = down.id
+      )
+      ${selectTasks} WHERE t.id IN (SELECT id FROM down) ORDER BY t.id
+    `.pipe(failed("bySource"));
+    const found = rows.map(toTask);
+    const all = new Map(found.map((task) => [task.id as number, task]));
+    const groups = new Map<string, Array<Task>>();
+    for (const task of found) {
+      const source = sourceOf(all, task.id);
+      if (source === null || !sources.has(source)) continue;
+      groups.set(source, [...(groups.get(source) ?? []), task]);
+    }
+    return [...groups].map(([threadId, tasks]) => ({ threadId, tasks }));
+  });
+
   const create: FactoryTasks["Service"]["create"] = Effect.fn("FactoryTasks.create")(
     function* (draft, by) {
       const labels = yield* splitLabels(draft.labels ?? []);
@@ -615,6 +695,7 @@ const make = Effect.gen(function* () {
       .filter(
         (task) =>
           query.createdBy === undefined ||
+          task.author.kind === "agent" ||
           (task.author.kind === "person" && task.author.name === query.createdBy),
       )
       .filter((task) => {
@@ -779,6 +860,7 @@ const make = Effect.gen(function* () {
     timeline,
     list,
     relations,
+    bySource: bySource.pipe(Effect.withSpan("FactoryTasks.bySource")),
     update,
     comment,
     transition,

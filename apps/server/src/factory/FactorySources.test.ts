@@ -1,0 +1,133 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { EnvironmentId } from "@t3tools/contracts";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
+import * as FactorySources from "./FactorySources.ts";
+import * as FactoryTasks from "./FactoryTasks.ts";
+import { TASK_WORKFLOW, taskRunKey } from "./factoryWorkflow.ts";
+
+const HERE = EnvironmentId.make("env-here");
+const database = Layer.merge(SqlitePersistence.layerMemory, MilestoneHub.layer);
+const layer = Layer.mergeAll(
+  FactorySources.layer.pipe(Layer.provideMerge(FactoryTasks.layer)),
+  WorkflowStore.layer,
+).pipe(
+  Layer.provideMerge(database),
+  Layer.provide(
+    Layer.mock(ServerEnvironment.ServerEnvironment)({
+      getEnvironmentId: Effect.succeed(HERE),
+    }),
+  ),
+);
+
+const agent = (threadId: string) => ({ kind: "agent", threadId }) as const;
+const FACTORY = { kind: "factory", runId: "run-1" } as const;
+
+describe("FactorySources", () => {
+  it.effect("groups an epic's work at the thread that filed it, with each task's workers", () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sources = yield* FactorySources.FactorySources;
+      const file = (title: string, by: Parameters<typeof tasks.create>[1], parent?: number) =>
+        tasks.create(
+          {
+            scope: "alpha",
+            title,
+            body: "",
+            ...(parent === undefined ? {} : { parent: FactoryTasks.TaskId.make(parent) }),
+          },
+          by,
+        );
+      const earlier = yield* file("Shipped last week", agent("thread-lead"));
+      yield* tasks.transition(earlier.id, "dropped", FACTORY);
+      const epic = yield* file("Epic", agent("thread-lead"));
+      const split = yield* file("Split part", agent("thread-worker"), epic.id);
+      const done = yield* file("Done part", FACTORY, epic.id);
+      yield* tasks.transition(done.id, "dropped", FACTORY);
+      const finished = yield* file("Finished alone", agent("thread-idle"));
+      yield* tasks.transition(finished.id, "dropped", FACTORY);
+      yield* file("Filed by hand", { kind: "person", name: "Leo" });
+
+      const runId = "run-split";
+      yield* store.runStarted({
+        runId,
+        workflow: TASK_WORKFLOW,
+        version: 1,
+        engineTag: `${TASK_WORKFLOW}@1`,
+        idempotencyKey: taskRunKey({ task: split.id, generation: split.generation }),
+        input: {},
+      });
+      yield* store.stepStarted(runId, "build/1", "agent");
+      yield* store.stepThread(runId, "build/1", "thread-build", null, "turn-1");
+      yield* store.stepEnded(runId, "build/1", "completed", null);
+      yield* store.stepStarted(runId, "review/1", "agent");
+      yield* store.stepThread(runId, "review/1", "thread-review", "env-linked", "turn-2");
+      yield* store.stepStarted(runId, "settings", "step");
+
+      expect(yield* sources.read).toEqual([
+        {
+          threadId: "thread-lead",
+          tasks: [
+            { key: "T3-2", title: "Epic", state: "ready", url: epic.url, workers: [] },
+            {
+              key: "T3-3",
+              title: "Split part",
+              state: "ready",
+              url: split.url,
+              workers: [
+                { threadId: "thread-build", environmentId: HERE, step: "build/1", running: false },
+                {
+                  threadId: "thread-review",
+                  environmentId: "env-linked",
+                  step: "review/1",
+                  running: true,
+                },
+              ],
+            },
+            { key: "T3-4", title: "Done part", state: "dropped", url: done.url, workers: [] },
+          ],
+        },
+      ]);
+
+      yield* tasks.transition(split.id, "dropped", FACTORY);
+      yield* tasks.transition(epic.id, "dropped", FACTORY);
+      expect(yield* sources.read).toEqual([]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a poll that cannot decode a row skips it and keeps every subscriber's stream", () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const sources = yield* FactorySources.FactorySources;
+      const sql = yield* SqlClient.SqlClient;
+      const file = (title: string, threadId: string) =>
+        tasks.create({ scope: "alpha", title, body: "" }, agent(threadId));
+      yield* file("One", "thread-a");
+      const seen: Array<number> = [];
+      const live = yield* sources.watch.pipe(
+        Stream.tap((value) => Effect.sync(() => seen.push(value.length))),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 millis");
+      yield* sql`UPDATE factory_tasks SET author_json = '{"kind":"robot"}' WHERE id = 1`;
+      yield* TestClock.adjust("5 seconds");
+      yield* sql`UPDATE factory_tasks SET author_json = '{"kind":"agent","threadId":"thread-a"}'`;
+      yield* file("Two", "thread-b");
+      yield* TestClock.adjust("5 seconds");
+      expect(live.pollUnsafe()).toBeUndefined();
+      expect(seen).toEqual([1, 2]);
+      yield* Fiber.interrupt(live);
+    }).pipe(Effect.provide(layer)),
+  );
+});

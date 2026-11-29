@@ -138,6 +138,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as DaemonService from "./daemons/DaemonService.ts";
 import { daemonRpcHandlers } from "./daemons/rpc.ts";
 import * as Workflows from "./workflows/Workflows.ts";
+import * as FactorySources from "./factory/FactorySources.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
@@ -1515,6 +1516,7 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const daemons = yield* DaemonService.DaemonService;
       const workflows = yield* Workflows.Workflows;
+      const factorySources = yield* FactorySources.FactorySources;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
@@ -2420,6 +2422,7 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
+        [WS_METHODS.factorySourcesSubscribe]: (_input) => factorySources.watch,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
         [WS_METHODS.workflowsAbout]: (input) =>

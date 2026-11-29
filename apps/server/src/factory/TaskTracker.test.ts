@@ -8,6 +8,8 @@ import * as Option from "effect/Option";
 import {
   EnvironmentId,
   ProjectId,
+  ProviderInstanceId,
+  ThreadId,
   type ExecutionEnvironmentDescriptor,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
@@ -17,6 +19,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -347,33 +350,64 @@ describe("TaskTracker", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("lists the viewer's own tasks in full pages", () =>
-    Effect.gen(function* () {
-      const { api, tasks } = yield* tracker;
-      yield* api.create!({
-        cwd: "/work",
-        host: "t3",
-        scope: "alpha",
-        title: "Mine",
-        body: "",
-        labels: [],
-        assignees: [],
-      });
-      for (const title of ["Filed by the factory", "Also the factory's"]) {
-        yield* tasks.create({ scope: "alpha", title, body: "" }, FACTORY);
-      }
-      const page = yield* api.listIssues({
-        cwd: "/work",
-        host: "t3",
-        scope: "alpha",
-        involvement: "authored",
-        viewer: "you",
-        state: "open",
-        limit: 1,
-        sort: "updated",
-      });
-      expect([page.items.map((issue) => issue.title), page.nextCursor]).toEqual([["Mine"], null]);
-    }).pipe(Effect.provide(layer)),
+  it.effect(
+    "lists the viewer's own tasks in full pages, the ones their agents filed included",
+    () =>
+      Effect.gen(function* () {
+        const { api, tasks } = yield* tracker;
+        const file = (title: string) =>
+          api.create!({
+            cwd: "/work",
+            host: "t3",
+            scope: "alpha",
+            title,
+            body: "",
+            labels: [],
+            assignees: [],
+          });
+        yield* file("Mine");
+        const byAgent = yield* file("Filed by my agent").pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId: ENVIRONMENT,
+            capabilities: new Set(["issues"] as const),
+            issuedAt: 0,
+            requestNamespace: "test",
+            thread: {
+              threadId: ThreadId.make("thread-lead"),
+              providerSessionId: "session-1",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            client: undefined,
+          }),
+        );
+        for (const title of ["Filed by the factory", "Also the factory's"]) {
+          yield* tasks.create({ scope: "alpha", title, body: "" }, FACTORY);
+        }
+        expect((yield* tasks.get(FactoryTasks.TaskId.make(2))).author).toEqual({
+          kind: "agent",
+          threadId: "thread-lead",
+        });
+        expect(byAgent.key).toBe("2");
+        const listed = (cursor?: string) =>
+          api.listIssues({
+            cwd: "/work",
+            host: "t3",
+            scope: "alpha",
+            involvement: "authored",
+            viewer: "you",
+            state: "open",
+            limit: 1,
+            sort: "created",
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+        const page = yield* listed();
+        const rest = yield* listed(page.nextCursor!);
+        expect([...page.items, ...rest.items].map((issue) => issue.title)).toEqual([
+          "Filed by my agent",
+          "Mine",
+        ]);
+        expect(rest.nextCursor).toBeNull();
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect("a person's drop that races the factory's next move is never overwritten", () =>
