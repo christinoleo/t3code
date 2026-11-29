@@ -41,7 +41,6 @@ import {
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
 import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
-import { ThreadDetailsMachineResources } from "./ThreadDetailsMachineResources";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
@@ -326,9 +325,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
-          ) : null,
-          machineResources: visible.machineResources ? (
-            <ThreadDetailsMachineResources environmentId={props.environmentId} />
           ) : null,
         };
         return (

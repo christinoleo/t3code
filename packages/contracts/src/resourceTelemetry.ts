@@ -6,8 +6,6 @@ import { DesktopUpdateChannelSchema, DesktopUpdateStateSchema } from "./ipc.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
 
-// Fork: swap and disk for the thread details "Machine resources" rows; null where not reported.
-const HostCapacityBytes = Schema.optionalKey(Schema.NullOr(NonNegativeInt));
 export const HostPressureLevel = Schema.Literals(["none", "elevated", "severe"]);
 export type HostPressureLevel = typeof HostPressureLevel.Type;
 
@@ -100,10 +98,12 @@ export const HostResourcesSnapshot = Schema.Struct({
   cpuCount: NonNegativeInt,
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
-  swapTotalBytes: HostCapacityBytes,
-  swapFreeBytes: HostCapacityBytes,
-  diskTotalBytes: HostCapacityBytes,
-  diskFreeBytes: HostCapacityBytes,
+  /** Absent from older servers. */
+  diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  // Fork: swap for the Machine load section; absent from upstream and older servers.
+  swapTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  swapFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 
