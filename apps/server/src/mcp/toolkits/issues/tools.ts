@@ -48,7 +48,8 @@ export const IssueTargetInput = Schema.Struct({
   ),
   key: Schema.optional(
     TrimmedNonEmptyString.annotate({
-      description: "The issue's key in the project's tracker, such as its number.",
+      description:
+        "The issue's key in the project's tracker, such as its number. A T3 task's key is its displayKey, such as T3-3.",
     }),
   ),
   projectId: Schema.optional(
