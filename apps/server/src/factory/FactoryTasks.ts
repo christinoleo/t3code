@@ -277,12 +277,9 @@ const TaskRow = Schema.Struct({
 });
 const decodeTaskRow = Schema.decodeUnknownSync(TaskRow);
 
-const sourceKey = (author: { readonly threadId: string; readonly environmentId?: string }) =>
-  JSON.stringify([author.environmentId ?? null, author.threadId]);
-const sourceOfKey = (key: string) => {
-  const [environmentId, threadId] = JSON.parse(key) as [string | null, string];
-  return { threadId, environmentId: environmentId ?? undefined };
-};
+type Source = { readonly threadId: string; readonly environmentId: string | undefined };
+const sourceKey = (source: Source) =>
+  JSON.stringify([source.environmentId ?? null, source.threadId]);
 const decodeChainRow = Schema.decodeUnknownSync(
   Schema.Struct({
     id: Schema.Int,
@@ -579,13 +576,14 @@ const make = Effect.gen(function* () {
     withAncestors: ReadonlyMap<number, Pick<Task, "parent" | "author">>,
     id: number,
   ) => {
-    let source: string | null = null;
+    let source: Source | null = null;
     for (
       let at = withAncestors.get(id);
       at !== undefined;
       at = at.parent === null ? undefined : withAncestors.get(at.parent)
     ) {
-      if (at.author.kind === "agent") source = sourceKey(at.author);
+      if (at.author.kind === "agent")
+        source = { threadId: at.author.threadId, environmentId: at.author.environmentId };
     }
     return source;
   };
@@ -618,7 +616,7 @@ const make = Effect.gen(function* () {
         return source === null ? [] : [{ source, root: rootOf(id) }];
       });
     if (open.length === 0) return [];
-    const sources = new Set(open.map((task) => task.source));
+    const sources = new Set(open.map((task) => sourceKey(task.source)));
     const roots = new Set(open.map((task) => task.root));
     const rows = yield* sql`
       WITH RECURSIVE down(id) AS (
@@ -629,13 +627,17 @@ const make = Effect.gen(function* () {
     `.pipe(failed("bySource"));
     const found = rows.map(toTask);
     const all = new Map(found.map((task) => [task.id as number, task]));
-    const groups = new Map<string, Array<Task>>();
+    const groups = new Map<string, Source & { tasks: Array<Task> }>();
     for (const task of found) {
       const source = sourceOf(all, task.id);
-      if (source === null || !sources.has(source)) continue;
-      groups.set(source, [...(groups.get(source) ?? []), task]);
+      if (source === null) continue;
+      const key = sourceKey(source);
+      if (!sources.has(key)) continue;
+      const group = groups.get(key) ?? { ...source, tasks: [] };
+      group.tasks.push(task);
+      groups.set(key, group);
     }
-    return [...groups].map(([key, tasks]) => ({ ...sourceOfKey(key), tasks }));
+    return [...groups.values()];
   });
 
   const create: FactoryTasks["Service"]["create"] = Effect.fn("FactoryTasks.create")(
