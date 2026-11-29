@@ -581,7 +581,7 @@ describe("resolveThreadStatusPill", () => {
       dotClass: "bg-teal-500 dark:bg-teal-300/90",
     });
     expect(resolveThreadStatusPill({ thread: { ...idle, factory: "needs-you" } })).toMatchObject({
-      label: "Factory",
+      label: expect.stringMatching(/^Needs you/),
       dotClass: "bg-amber-500 dark:bg-amber-300/90",
     });
     expect(resolveThreadStatusPill({ thread: { ...baseThread, factory: "open" } })).toMatchObject({

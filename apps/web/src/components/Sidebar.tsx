@@ -175,7 +175,7 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { useFactoryThreadKeys } from "./factory/factorySources";
+import { useFactoryThreadKeys, useUnfiledFactoryWorkerStates } from "./factory/factorySources";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -209,6 +209,7 @@ import {
 import {
   applySidebarThreadDrop,
   filterSidebarV2VisibleThreads,
+  isThreadInSidebarScope,
   resolveSidebarThreadScope,
   scopedProjectFolderTags,
   type SidebarThreadScope,
@@ -254,7 +255,6 @@ import {
   restrictBelowSidebarLabel,
 } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
-import { isWorkerThreadTitle } from "./sidebar/sidebarWorkers";
 import { FolderTileIcon, ProjectRail } from "./sidebar/ProjectRail";
 import {
   nextProjectRailScope,
@@ -424,6 +424,7 @@ interface SidebarThreadPartitionInput {
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly factoryThreadKeys: ReadonlySet<string>;
+  readonly factoryWorkerKeys: ReadonlyMap<string, unknown>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -583,11 +584,13 @@ function useSidebarThreads(input: {
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
   const factoryThreadKeys = useFactoryThreadKeys();
+  const factoryWorkerKeys = useUnfiledFactoryWorkerStates();
   const partition = partitionSidebarThreads({
     threads,
     scope,
     delegatedUnderParent,
     factoryThreadKeys,
+    factoryWorkerKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -772,7 +775,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       ? working
       : active;
   const snoozed: EnvironmentThreadShell[] = [];
-  const workers: EnvironmentThreadShell[] = [];
+  const workers = threads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      input.factoryWorkerKeys.has(threadShellKey(thread)) &&
+      isThreadInSidebarScope(scope, thread),
+  );
   const settled: EnvironmentThreadShell[] = [];
   const { draggableThreadKeys, activeReorderableThreadKeys } = resolveSidebarReorderableThreadKeys({
     threads: visible,
@@ -780,6 +788,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
   for (const thread of visible) {
+    if (input.factoryWorkerKeys.has(threadShellKey(thread))) continue;
     const configLoaded = serverConfigs.has(thread.environmentId);
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     if (optimisticDrop?.key === threadKey) {
@@ -808,15 +817,13 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
           !input.factoryThreadKeys.has(threadKey),
         pinned: thread.pinnedAt != null,
       });
-      (section !== "settled" && isWorkerThreadTitle(thread.title)
-        ? workers
-        : section === "snoozed"
-          ? snoozed
-          : section === "settled"
-            ? settled
-            : section === "pinned"
-              ? pinned
-              : inbox(thread)
+      (section === "snoozed"
+        ? snoozed
+        : section === "settled"
+          ? settled
+          : section === "pinned"
+            ? pinned
+            : inbox(thread)
       ).push(thread);
     }
   }
@@ -4064,6 +4071,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               thread={thread}
                               variant={rowVariant}
                               layout={rowLayout}
+                              statusInTimeSlot={section === "workers"}
                               navigationParent={
                                 folderRow ??
                                 (section === "working" ||

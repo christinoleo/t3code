@@ -619,6 +619,7 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline";
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
+  statusInTimeSlot?: boolean | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -912,9 +913,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       }
                     : factory !== null
                       ? {
-                          label: gt("Factory", {
-                            $context: "thread status: work it filed is open",
-                          }),
+                          label:
+                            factory === "needs-you"
+                              ? gt("Needs you", { $context: "factory task state" })
+                              : gt("Factory", {
+                                  $context: "thread status: work it filed is open",
+                                }),
                           icon: "factory" as const,
                           className:
                             factory === "needs-you"
@@ -1710,6 +1714,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
+    const oneLineStatusTakesTimeSlot = inFolder || props.statusInTimeSlot === true;
     return (
       <li
         data-thread-item={threadKey}
@@ -1828,8 +1833,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
-                  ) : inFolder && topStatus ? (
-                    // Folder rows have no status line, so the status takes the time slot.
+                  ) : oneLineStatusTakesTimeSlot && topStatus ? (
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",

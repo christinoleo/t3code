@@ -5,7 +5,9 @@ import {
   type FactorySources,
   type FactorySourceThread,
   factoryThreadState,
+  type FactoryThreadState,
   type ThreadId,
+  unfiledFactoryWorkers,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -14,37 +16,62 @@ import { useConnectedEnvironmentIds } from "../../state/environments";
 
 const NONE: FactorySources = [];
 
-/** Every connected factory's sources: a thread may file into a factory on another machine. */
-const sourcesAcross = Atom.family((environmentIdsKey: string) => {
+const connectedSources = Atom.family((environmentIdsKey: string) => {
   const environmentIds = JSON.parse(environmentIdsKey) as EnvironmentId[];
-  return Atom.make(
+  return Atom.make((get): FactorySources =>
+    environmentIds
+      .filter(
+        (environmentId) =>
+          get(serverEnvironment.settingsValueAtom(environmentId))?.workflowsEnabled === true,
+      )
+      .flatMap((environmentId) =>
+        AsyncResult.getOrElse(
+          get(serverEnvironment.factorySources({ environmentId, input: {} })),
+          () => NONE,
+        ),
+      ),
+  ).pipe(Atom.withLabel(`factory:connected-sources:${environmentIdsKey}`));
+});
+
+/** Every connected factory's sources: a thread may file into a factory on another machine. */
+const sourcesAcross = Atom.family((environmentIdsKey: string) =>
+  Atom.make(
     (get): ReadonlyMap<string, FactorySourceThread> =>
       new Map(
-        environmentIds
-          .filter(
-            (environmentId) =>
-              get(serverEnvironment.settingsValueAtom(environmentId))?.workflowsEnabled === true,
-          )
-          .flatMap((environmentId) =>
-            AsyncResult.getOrElse(
-              get(serverEnvironment.factorySources({ environmentId, input: {} })),
-              () => NONE,
-            ).map(
-              (source) =>
+        get(connectedSources(environmentIdsKey)).flatMap((source) =>
+          source.threadId === null
+            ? []
+            : [
                 [
                   scopedThreadKey(scopeThreadRef(source.environmentId, source.threadId)),
                   source,
                 ] as const,
-            ),
-          ),
+              ],
+        ),
       ),
-  ).pipe(Atom.withLabel(`factory:sources:${environmentIdsKey}`));
-});
+  ).pipe(Atom.withLabel(`factory:sources:${environmentIdsKey}`)),
+);
 
 const threadKeysAcross = Atom.family((environmentIdsKey: string) =>
   Atom.make(
     (get): ReadonlySet<string> => new Set(get(sourcesAcross(environmentIdsKey)).keys()),
   ).pipe(Atom.withLabel(`factory:thread-keys:${environmentIdsKey}`)),
+);
+
+/** Work no thread filed, by its latest worker, which may run on another machine than the factory. */
+const unfiledWorkerStatesAcross = Atom.family((environmentIdsKey: string) =>
+  Atom.make(
+    (get): ReadonlyMap<string, FactoryThreadState> =>
+      new Map(
+        unfiledFactoryWorkers(get(connectedSources(environmentIdsKey))).map(
+          ({ worker, state }) =>
+            [
+              scopedThreadKey(scopeThreadRef(worker.environmentId, worker.threadId)),
+              state,
+            ] as const,
+        ),
+      ),
+  ).pipe(Atom.withLabel(`factory:unfiled-worker-states:${environmentIdsKey}`)),
 );
 
 const useEnvironmentIdsKey = () => JSON.stringify(useConnectedEnvironmentIds());
@@ -61,11 +88,22 @@ export function useFactorySourceThread(environmentId: EnvironmentId, threadId: T
 }
 
 export function useFactoryThreadState(environmentId: EnvironmentId, threadId: ThreadId) {
-  return useAtomValue(useSourcesAcross(), (sources) =>
-    factoryThreadState(sources.get(scopedThreadKey(scopeThreadRef(environmentId, threadId)))),
+  const environmentIdsKey = useEnvironmentIdsKey();
+  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const filed = useAtomValue(sourcesAcross(environmentIdsKey), (sources) =>
+    factoryThreadState(sources.get(key)),
   );
+  const unfiled = useAtomValue(
+    unfiledWorkerStatesAcross(environmentIdsKey),
+    (states) => states.get(key) ?? null,
+  );
+  return filed ?? unfiled;
 }
 
 export function useFactoryThreadKeys(): ReadonlySet<string> {
   return useAtomValue(threadKeysAcross(useEnvironmentIdsKey()));
+}
+
+export function useUnfiledFactoryWorkerStates(): ReadonlyMap<string, FactoryThreadState> {
+  return useAtomValue(unfiledWorkerStatesAcross(useEnvironmentIdsKey()));
 }
