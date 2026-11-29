@@ -36,7 +36,12 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  type EnvironmentId,
+  type FactoryThreadState,
+  type ProjectId,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -397,6 +402,8 @@ export function getThreadListV2OrderedSection(input: {
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+  /** Chats with open factory work, keyed `<environment>:<thread>`; they stay out of Settled. */
+  readonly factoryThreadStates?: ReadonlyMap<string, FactoryThreadState>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const threads = input.threads.filter((thread) => {
@@ -404,7 +411,8 @@ export function getThreadListV2OrderedSection(input: {
     if (
       (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
       thread.settledOverride === "settled" &&
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true
+      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true &&
+      input.factoryThreadStates?.has(`${thread.environmentId}:${thread.id}`) !== true
     ) {
       return false;
     }
@@ -752,6 +760,8 @@ export function buildThreadListV2Items(input: {
   readonly settledShelfExpanded?: boolean;
   readonly selectedThreadKey?: string | null;
   readonly queuedThreadKeys?: ReadonlySet<string>;
+  /** Chats with open factory work, keyed `<environment>:<thread>`; they stay out of Settled. */
+  readonly factoryThreadStates?: ReadonlyMap<string, FactoryThreadState>;
   /** Whether the shelf may list a settled row yet; older settled rows load in pages. */
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
   /** Settled threads in scope that are not local (older settled threads not loaded). */
@@ -827,9 +837,10 @@ export function buildThreadListV2Items(input: {
       }
       continue;
     }
-    const hasQueuedMessages =
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
-    if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) {
+    const key = `${thread.environmentId}:${thread.id}`;
+    const heldFromSettled =
+      queuedThreadKeys?.has(key) === true || input.factoryThreadStates?.has(key) === true;
+    if (supportsSettlement && thread.settledOverride === "settled" && !heldFromSettled) {
       settled.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);

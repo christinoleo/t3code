@@ -64,6 +64,18 @@ describe("extractAgentNotificationDeepLink", () => {
     ).toBe("/threads/env/thread");
   });
 
+  it("opens a Workflows question's run rather than its alert id", () => {
+    expect(
+      extractAgentNotificationDeepLink(
+        responseWithData({
+          deepLink: "/workflows/env%201/run-1",
+          environmentId: "env 1",
+          threadId: "workflow-question:run-1:needs-you/1",
+        }),
+      ),
+    ).toBe("/workflows/env%201/run-1");
+  });
+
   it("falls back to the thread route from environment and thread ids", () => {
     expect(
       extractAgentNotificationDeepLink(

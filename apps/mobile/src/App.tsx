@@ -34,6 +34,7 @@ import {
   pruneIncomingShareImports,
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
+import { installAppIconBadge } from "./features/agent-awareness/appIconBadge";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -215,6 +216,7 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  installAppIconBadge(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),

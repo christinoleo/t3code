@@ -250,6 +250,27 @@ describe("createInboxReturnTracker", () => {
     ]);
   });
 
+  it("keeps a chat with building factory work on Working, and moves it to the Inbox at once when a task needs you", () => {
+    const tracker = createInboxReturnTracker();
+    let factory: "open" | "needs-you" | null = "open";
+    const factoryOf = () => factory;
+    expect(tracker.observe([thread("a", false)], factoryOf).isWorking(thread("a", false))).toBe(
+      true,
+    );
+    factory = "needs-you";
+    const asking = tracker.observe([thread("a", false)], factoryOf);
+    expect(asking.isWorking(thread("a", false))).toBe(false);
+    expect(asking.returnedAt(thread("a", false))).toBeDefined();
+    factory = "open";
+    expect(tracker.observe([thread("a", false)], factoryOf).isWorking(thread("a", false))).toBe(
+      true,
+    );
+    // An approval in the chat itself still asks for you while its factory work builds.
+    expect(isThreadWorking({ ...thread("a", true), hasPendingApprovals: true }, "open")).toBe(
+      false,
+    );
+  });
+
   it("cancels pending timers for removed threads and disabled shelves", () => {
     const tracker = createInboxReturnTracker();
     const notify = vi.fn();

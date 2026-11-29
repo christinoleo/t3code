@@ -29,6 +29,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type FactoryThreadState,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -98,6 +99,7 @@ import {
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
+import { useFactoryThreadState } from "../../state/factory";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import {
@@ -183,6 +185,20 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     iconTintClassName: "accent-warning-foreground",
   },
 };
+const FACTORY_STATUS_LABEL: Readonly<Record<FactoryThreadState, StatusLabel>> = {
+  open: {
+    label: msg("Factory", { $context: "thread status, factory work it filed is building" }),
+    icon: "point.3.connected.trianglepath.dotted",
+    className: "text-adaptive-sky-600-400",
+    iconTintClassName: "accent-adaptive-sky-600-400",
+  },
+  "needs-you": {
+    label: msg("Needs you", { $context: "thread status, factory work it filed waits on you" }),
+    icon: "point.3.connected.trianglepath.dotted",
+    className: "text-warning-foreground",
+    iconTintClassName: "accent-warning-foreground",
+  },
+};
 const DONE_STATUS_LABEL: StatusLabel = {
   label: msg("Done", { $context: "thread status, turn finished" }),
   icon: "checkmark.circle",
@@ -222,12 +238,17 @@ function ThreadListV2Duration(props: {
 /** The status a row with `status` shows, or undefined when it shows none. */
 export function threadRowStatusLabel(
   status: ThreadListV2Status,
-  options: { readonly goalActive: boolean; readonly unread: boolean },
+  options: {
+    readonly goalActive: boolean;
+    readonly unread: boolean;
+    readonly factory?: FactoryThreadState | null;
+  },
 ): StatusLabel | undefined {
   const label = STATUS_LABEL_BY_STATUS[status];
   if (label && status === "working" && options.goalActive) {
     return { ...label, label: msg("Goal", { $context: "thread status, working toward a goal" }) };
   }
+  if (label === undefined && options.factory != null) return FACTORY_STATUS_LABEL[options.factory];
   return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
 }
 
@@ -987,9 +1008,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
+  const factory = useFactoryThreadState(thread.environmentId, thread.id);
   const statusEntry = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",
     unread: isUnread,
+    factory,
   });
   const statusLabel = statusEntry && {
     ...statusEntry,

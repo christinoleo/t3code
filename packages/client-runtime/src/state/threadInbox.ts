@@ -1,4 +1,6 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
+import type { FactoryThreadState } from "@t3tools/contracts";
+
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -14,9 +16,21 @@ type WorkingThreadInput = Pick<
   | "runtime"
 >;
 
-export function isThreadWorking(thread: WorkingThreadInput): boolean {
+/**
+ * `factory` is the state of the factory work the thread filed. While that work builds, the thread
+ * reads as working; while a task of it needs you, it waits in the Inbox.
+ */
+export function isThreadWorking(
+  thread: WorkingThreadInput,
+  factory: FactoryThreadState | null = null,
+): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
+  if (factory === "needs-you") return false;
+  return isOwnWorkRunning(thread) || factory === "open";
+}
+
+function isOwnWorkRunning(thread: WorkingThreadInput): boolean {
   if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
   const run = thread.latestRun;
   const runSettled =
@@ -197,7 +211,10 @@ export function createInboxReturnTracker() {
       };
     },
     getSnapshot: () => version,
-    observe(threads: readonly TrackedInboxThread[] | null): {
+    observe(
+      threads: readonly TrackedInboxThread[] | null,
+      factoryOf: (thread: ThreadKeyInput) => FactoryThreadState | null = () => null,
+    ): {
       readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
       readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
     } {
@@ -216,7 +233,8 @@ export function createInboxReturnTracker() {
         const key = keyOf(thread);
         present.add(key);
         const previous = states.get(key);
-        const actual = isThreadWorking(thread);
+        const factory = factoryOf(thread);
+        const actual = isThreadWorking(thread, factory);
         const placement =
           actual || previous?.working
             ? JSON.stringify([
@@ -231,6 +249,7 @@ export function createInboxReturnTracker() {
               ])
             : null;
         const actionable =
+          factory === "needs-you" ||
           thread.hasPendingApprovals ||
           thread.hasPendingUserInput ||
           thread.pendingSubagentRequest != null ||
@@ -269,7 +288,8 @@ export function createInboxReturnTracker() {
       states.forEach((state, key) => observedWorking.set(key, state.working));
       const observedReturns = new Map(returns);
       return {
-        isWorking: (thread) => observedWorking.get(keyOf(thread)) ?? isThreadWorking(thread),
+        isWorking: (thread) =>
+          observedWorking.get(keyOf(thread)) ?? isThreadWorking(thread, factoryOf(thread)),
         returnedAt: (thread) => observedReturns.get(keyOf(thread)),
       };
     },

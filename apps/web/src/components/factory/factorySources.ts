@@ -52,10 +52,16 @@ const sourcesAcross = Atom.family((environmentIdsKey: string) =>
   ).pipe(Atom.withLabel(`factory:sources:${environmentIdsKey}`)),
 );
 
-const threadKeysAcross = Atom.family((environmentIdsKey: string) =>
+const threadStatesAcross = Atom.family((environmentIdsKey: string) =>
   Atom.make(
-    (get): ReadonlySet<string> => new Set(get(sourcesAcross(environmentIdsKey)).keys()),
-  ).pipe(Atom.withLabel(`factory:thread-keys:${environmentIdsKey}`)),
+    (get): ReadonlyMap<string, FactoryThreadState> =>
+      new Map(
+        [...get(sourcesAcross(environmentIdsKey))].flatMap(([key, source]) => {
+          const state = factoryThreadState(source);
+          return state === null ? [] : [[key, state] as const];
+        }),
+      ),
+  ).pipe(Atom.withLabel(`factory:thread-states:${environmentIdsKey}`)),
 );
 
 /** Work no thread filed, by its latest worker, which may run on another machine than the factory. */
@@ -100,8 +106,8 @@ export function useFactoryThreadState(environmentId: EnvironmentId, threadId: Th
   return filed ?? unfiled;
 }
 
-export function useFactoryThreadKeys(): ReadonlySet<string> {
-  return useAtomValue(threadKeysAcross(useEnvironmentIdsKey()));
+export function useFactoryThreadStates(): ReadonlyMap<string, FactoryThreadState> {
+  return useAtomValue(threadStatesAcross(useEnvironmentIdsKey()));
 }
 
 export function useUnfiledFactoryWorkerStates(): ReadonlyMap<string, FactoryThreadState> {

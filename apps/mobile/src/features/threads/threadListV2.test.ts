@@ -1986,3 +1986,25 @@ describe("queued messages keep a settled thread active", () => {
     expect(layout.settledCount).toBe(1);
   });
 });
+
+describe("factory work keeps the settled chat that filed it out of Settled", () => {
+  it("lists it until the work closes", () => {
+    const threads = [
+      makeThread({ id: ThreadId.make("settled"), title: "Settled", settledOverride: "settled" }),
+      makeThread({ id: ThreadId.make("filed"), title: "Filed", settledOverride: "settled" }),
+    ];
+    const layout = (factoryThreadStates: ReadonlyMap<string, "open" | "needs-you">) =>
+      buildThreadListV2Items({
+        threads,
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+        factoryThreadStates,
+      }).items.map((item) => [item.thread.id, item.variant] as const);
+    expect(layout(new Map([[`${environmentId}:filed`, "needs-you"]]))).toEqual([
+      ["filed", "card"],
+      ["settled", "slim"],
+    ]);
+    expect(layout(new Map()).map(([, variant]) => variant)).toEqual(["slim", "slim"]);
+  });
+});

@@ -11,6 +11,7 @@ import {
   type NavigationTab,
 } from "./navigation-tab-order";
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
+import { workflowsNeedsYouCountAtom } from "../../../state/factory";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import { PullRequestGlyph } from "../../pull-requests/pullRequestGlyphs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -58,4 +59,10 @@ export function useEnabledNavigationTabs() {
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
   return enabledNavigationTabs(order, hidden);
+}
+
+/** Each tab's badge text; a tab with nothing waiting has none. */
+export function useNavigationTabBadges(): Partial<Record<NavigationTab, string>> {
+  const needsYou = useAtomValue(workflowsNeedsYouCountAtom);
+  return needsYou > 0 ? { workflows: String(needsYou) } : {};
 }

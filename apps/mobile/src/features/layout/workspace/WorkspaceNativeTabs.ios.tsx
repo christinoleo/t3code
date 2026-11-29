@@ -3,6 +3,7 @@ import {
   WORKSPACE_TAB_LABELS,
   NAVIGATION_TAB_ICONS,
   useEnabledNavigationTabs,
+  useNavigationTabBadges,
 } from "./navigation-tabs";
 import {
   useEffect,
@@ -147,6 +148,7 @@ export function WorkspaceNativeTabs(props: {
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
+  const badges = useNavigationTabBadges();
   const primaryTabs = order.slice(0, 4);
   const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
@@ -229,6 +231,7 @@ export function WorkspaceNativeTabs(props: {
                 key={slot}
                 screenKey={slot}
                 title=""
+                badgeValue={settings ? undefined : badges[tab]}
                 tabBarItemAccessibilityLabel={
                   settings ? gt("Settings") : m(WORKSPACE_TAB_LABELS[tab])
                 }

@@ -4,6 +4,7 @@ import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
   type EnvironmentId,
+  type FactoryThreadState,
   type ProjectIconOverride,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
@@ -175,7 +176,7 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { useFactoryThreadKeys, useUnfiledFactoryWorkerStates } from "./factory/factorySources";
+import { useFactoryThreadStates, useUnfiledFactoryWorkerStates } from "./factory/factorySources";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -423,7 +424,7 @@ interface SidebarThreadPartitionInput {
   readonly scope: SidebarThreadScope | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly factoryThreadKeys: ReadonlySet<string>;
+  readonly factoryThreadStates: ReadonlyMap<string, FactoryThreadState>;
   readonly factoryWorkerKeys: ReadonlyMap<string, unknown>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
@@ -583,13 +584,13 @@ function useSidebarThreads(input: {
   const settledVisibleCount =
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
-  const factoryThreadKeys = useFactoryThreadKeys();
+  const factoryThreadStates = useFactoryThreadStates();
   const factoryWorkerKeys = useUnfiledFactoryWorkerStates();
   const partition = partitionSidebarThreads({
     threads,
     scope,
     delegatedUnderParent,
-    factoryThreadKeys,
+    factoryThreadStates,
     factoryWorkerKeys,
     serverConfigs,
     connectedEnvironmentIds,
@@ -765,13 +766,15 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   } = input;
   const preciseNow = new Date().toISOString();
   const visible = filterSidebarV2VisibleThreads(threads, scope, delegatedUnderParent);
-  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
+  const factoryOf = (thread: Pick<SidebarThreadSummary, "environmentId" | "id">) =>
+    input.factoryThreadStates.get(threadShellKey(thread)) ?? null;
+  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null, factoryOf);
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
   const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
     workingShelfEnabled &&
-    (manuallyMoved ? isThreadWorking(thread) : inboxObservation.isWorking(thread))
+    (manuallyMoved ? isThreadWorking(thread, factoryOf(thread)) : inboxObservation.isWorking(thread))
       ? working
       : active;
   const snoozed: EnvironmentThreadShell[] = [];
@@ -814,7 +817,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         settled:
           configLoaded &&
           thread.settledOverride === "settled" &&
-          !input.factoryThreadKeys.has(threadKey),
+          !input.factoryThreadStates.has(threadKey),
         pinned: thread.pinnedAt != null,
       });
       (section === "snoozed"

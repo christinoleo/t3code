@@ -48,7 +48,7 @@ function encodeThreadDeepLink(input: {
   }
 }
 
-function normalizeThreadDeepLink(value: string): string | null {
+function normalizeAgentDeepLink(value: string): string | null {
   if (
     value.trim() !== value ||
     value.startsWith("//") ||
@@ -59,15 +59,15 @@ function normalizeThreadDeepLink(value: string): string | null {
   }
 
   const parts = value.split("/");
-  if (parts.length !== 4 || parts[0] !== "" || parts[1] !== "threads") {
+  if (parts.length !== 4 || parts[0] !== "" || (parts[1] !== "threads" && parts[1] !== "workflows")) {
     return null;
   }
 
   try {
-    return encodeThreadDeepLink({
-      environmentId: decodeURIComponent(parts[2] ?? ""),
-      threadId: decodeURIComponent(parts[3] ?? ""),
-    });
+    const environmentId = decodeURIComponent(parts[2] ?? "");
+    const id = decodeURIComponent(parts[3] ?? "");
+    if (environmentId.length === 0 || id.length === 0) return null;
+    return `/${parts[1]}/${encodeURIComponent(environmentId)}/${encodeURIComponent(id)}`;
   } catch {
     return null;
   }
@@ -85,7 +85,7 @@ export function extractAgentNotificationDeepLink(response: unknown): string | nu
   const data = dataFromNotificationResponse(response);
   const deepLink = data?.deepLink;
   if (typeof deepLink === "string") {
-    const normalizedDeepLink = normalizeThreadDeepLink(deepLink);
+    const normalizedDeepLink = normalizeAgentDeepLink(deepLink);
     if (normalizedDeepLink) {
       return normalizedDeepLink;
     }
