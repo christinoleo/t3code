@@ -118,6 +118,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
+  groupIconFallbacks,
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -191,6 +192,7 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
+import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { ProjectRowActions } from "./ProjectComboboxRow";
@@ -301,7 +303,7 @@ import {
   ComboboxTrigger,
   useComboboxFilter,
 } from "./ui/combobox";
-import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
+import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
@@ -364,7 +366,7 @@ function sameSidebarProviderEntries(
 }
 
 // Resolve providers per environment because default instance ids collide across environments.
-const sidebarProviderEntriesAtom = Atom.make((get) => {
+export const sidebarProviderEntriesAtom = Atom.make((get) => {
   const providersByEnvironment = get(environmentPresentations.providersByEnvironmentAtom);
   const derived = deriveProviderEntriesByEnvironment(
     [...get(environmentPresentations.serverConfigsAtom)].map(
@@ -980,7 +982,11 @@ type ScopeBadge = { readonly key: string; readonly label: string } & (
 
 function ScopeBadgeIcon(props: { badge: ScopeBadge; className: string }) {
   return props.badge.kind === "project" ? (
-    <ProjectFavicon project={props.badge.project} className={props.className} />
+    <ProjectFavicon
+      project={props.badge.project}
+      fallbackProjects={groupIconFallbacks(props.badge.project.memberProjects, props.badge.project)}
+      className={props.className}
+    />
   ) : (
     <FolderTileIcon tag={props.badge.label} icon={props.badge.icon} className={props.className} />
   );
@@ -1059,7 +1065,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
@@ -1130,6 +1136,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
+  const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
@@ -1311,6 +1318,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const stayOnRouteThread = (threadKey: string) =>
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
+  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   // Pinning from a row keeps rows in place while the menu is open.
   const projectScopeItems = useOrderWhileOpen(
     projectScopeMenuItems(lookupProjectScopeItems, railTiles),
@@ -1918,7 +1926,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
     const query = threadSearch.query;
-    clearThreadSearch();
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };
@@ -2320,6 +2327,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+  const attemptPinStable = useStableCallback(attemptPin);
   const attemptUnpin = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await confirmAndUnpinThread(threadRef);
@@ -3751,7 +3759,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               >
                                 <ProjectScopeRowIcon isSelected={isSelected}>
                                   {project ? (
-                                    <ProjectFavicon project={project} className="size-4 shrink-0" />
+                                    <ProjectFavicon
+                                      project={project}
+                                      fallbackProjects={groupIconFallbacks(
+                                        project.memberProjects,
+                                        project,
+                                      )}
+                                      className="size-4 shrink-0"
+                                    />
                                   ) : folderTag !== null ? (
                                     <FolderTileIcon
                                       tag={folderTag}
@@ -4048,6 +4063,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               }
                               thread={thread}
                               variant={rowVariant}
+                              layout={rowLayout}
                               navigationParent={
                                 folderRow ??
                                 (section === "working" ||
@@ -4138,6 +4154,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onUnsettle={attemptUnsettle}
                               onSnooze={attemptSnooze}
                               onUnsnooze={attemptUnsnooze}
+                              onPin={attemptPinStable}
                               onUnpin={attemptUnpin}
                               onAcknowledgeWoke={acknowledgeWoke}
                               onFileDropThreads={handleThreadFileDrop}

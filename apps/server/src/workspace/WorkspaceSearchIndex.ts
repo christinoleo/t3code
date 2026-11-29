@@ -33,6 +33,7 @@ import type {
   ProjectSearchEntriesResult,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
@@ -353,20 +354,37 @@ function locateRegexMatches(
   return ranges;
 }
 
-// `git grep -z` records: NUL-separated fields, one record per line; a truncated last line is dropped.
+// `git grep -z` records: NUL-terminated metadata fields (filenames may contain LF), then LF-terminated text.
 function parseGitGrepRecords(
   stdout: string,
   fieldCount: number,
   truncated: boolean,
 ): Array<Array<string>> {
-  const lines = stdout.split("\n");
-  if (truncated || lines.at(-1) === "") lines.pop();
   const records: Array<Array<string>> = [];
-  for (const line of lines) {
-    const fields = line.split("\0");
-    if (fields.length < fieldCount) continue;
-    // Only the last field (the line or match text) can contain NUL bytes.
-    records.push([...fields.slice(0, fieldCount - 1), fields.slice(fieldCount - 1).join("\0")]);
+  let offset = 0;
+  while (offset < stdout.length) {
+    const fields: Array<string> = [];
+    let complete = true;
+    for (let index = 0; index < fieldCount - 1; index += 1) {
+      const delimiter = stdout.indexOf("\0", offset);
+      if (delimiter === -1) {
+        complete = false;
+        break;
+      }
+      fields.push(stdout.slice(offset, delimiter));
+      offset = delimiter + 1;
+    }
+    if (!complete) break;
+    const lineEnd = stdout.indexOf("\n", offset);
+    if (lineEnd === -1) {
+      if (truncated) break;
+      fields.push(stdout.slice(offset));
+      records.push(fields);
+      break;
+    }
+    fields.push(stdout.slice(offset, lineEnd));
+    records.push(fields);
+    offset = lineEnd + 1;
   }
   return records;
 }
@@ -688,15 +706,21 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   };
 
   // Like ripgrep and fff, a `.ignore` that re-includes a path overrules Git's ignore rules for it.
+  // Git grep's standard excludes skip such a path, so content searches grep it in a second pass.
+  let reincludedPaths: ReadonlyArray<string> = [];
   const loadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.loadIgnoredPaths")(function* () {
     const decide = makeIgnoreFileDecider();
     const ignored = new Set<string>();
+    const reincluded: string[] = [];
     for (const entry of yield* listGitIgnoredPaths(vcsProcess, cwd, hostIsWindows)) {
       const relativePath = trimDirectorySeparator(entry);
       if ((yield* decide(relativePath, entry.endsWith("/"))) !== "included") {
         ignored.add(relativePath);
+      } else {
+        reincluded.push(relativePath);
       }
     }
+    reincludedPaths = reincluded;
     return ignored;
   });
   let ignoredPaths = yield* loadIgnoredPaths();
@@ -749,10 +773,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       readonly ignoreCase: boolean;
       readonly maxMatchesPerFile: number;
       readonly onlyMatching: boolean;
+      readonly wholeWord: boolean;
     },
   ) {
-    return yield* vcsProcess
-      .run({
+    const grep = (extraArgs: ReadonlyArray<string>, pathspecs: ReadonlyArray<string>) =>
+      vcsProcess.run({
         operation: "WorkspaceSearchIndex.gitGrep",
         command: "git",
         args: [
@@ -768,6 +793,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           "submodule.recurse=false",
           "grep",
           "--untracked",
+          ...extraArgs,
           "--no-color",
           "-I",
           "-n",
@@ -776,9 +802,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           String(options.maxMatchesPerFile),
           ...(options.onlyMatching ? ["-o", "--column"] : []),
           ...(options.ignoreCase ? ["-i"] : []),
+          ...(options.wholeWord ? ["-w"] : []),
           options.regexMode ? "-P" : "-F",
           "-e",
           pattern,
+          ...(pathspecs.length > 0 ? ["--", ...pathspecs] : []),
         ],
         cwd,
         allowNonZeroExit: true,
@@ -787,8 +815,23 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         maxOutputBytes: GIT_GREP_MAX_OUTPUT_BYTES,
         outputMode: "truncate",
         appendTruncationMarker: false,
-      })
-      .pipe(Effect.option);
+      });
+    return yield* Effect.gen(function* () {
+      const main = yield* grep([], []);
+      // A truncated first pass ends mid-record, so nothing can follow it.
+      if (reincludedPaths.length === 0 || main.exitCode > 1 || main.stdoutTruncated) return main;
+      const reincluded = yield* grep(
+        ["--no-exclude-standard"],
+        reincludedPaths.map((relativePath) => `:(literal)${relativePath}`),
+      );
+      if (reincluded.exitCode > 1) return reincluded;
+      return {
+        ...main,
+        exitCode: Math.min(main.exitCode, reincluded.exitCode),
+        stdout: main.stdout + reincluded.stdout,
+        stdoutTruncated: reincluded.stdoutTruncated,
+      };
+    }).pipe(Effect.option);
   });
 
   // fff leaves out what `.ignore` files exclude, which git cannot evaluate; the nearest
@@ -816,6 +859,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       ignoreCase: !input.caseSensitive,
       maxMatchesPerFile: CONTENT_SEARCH_MAX_MATCHES_PER_FILE,
       onlyMatching: false,
+      // As with fff, git drops substring hits itself, so they do not use up `-m` on a file. Git's
+      // word bytes are ASCII, so a hit the JS word check accepts always passes `-w`.
+      wholeWord: input.wholeWord && !input.useRegex && ASCII_WORD.test(input.query),
     };
     let regexMode = input.useRegex;
     let regexFallbackError: string | undefined;
@@ -878,7 +924,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         break;
       }
       const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-      const lineContent = line.slice(0, CONTENT_LINE_MAX_LENGTH);
+      const lineContent = line.slice(
+        0,
+        splitsSurrogatePair(line, CONTENT_LINE_MAX_LENGTH)
+          ? CONTENT_LINE_MAX_LENGTH - 1
+          : CONTENT_LINE_MAX_LENGTH,
+      );
       const ranges = (
         literal
           ? Array.from((input.wholeWord ? line : lineContent).matchAll(literal), (match) => ({

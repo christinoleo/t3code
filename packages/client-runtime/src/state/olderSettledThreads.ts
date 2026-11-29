@@ -64,7 +64,7 @@ const NO_PAGES: OlderSettledPages = { reads: [], frontier: null, status: "ready"
 
 type OlderSettledRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "tags"
+  "id" | "projectId" | "lineage" | "delegatedFrom" | "settledOverride" | "settledAt" | "tags"
 >;
 
 function normalizeOlderSettledScope(scope: OlderSettledScope): OlderSettledScope {
