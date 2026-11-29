@@ -796,6 +796,87 @@ it.effect(
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
+it.effect(
+  "a main check that fails is retried for free, and asks Leo only after the infra retry cap",
+  () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const task = yield* tasks.create(
+        { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+        PERSON,
+      );
+      let landed = false;
+      const started: Array<Started> = [];
+      const agents = scripted(
+        (step) =>
+          kindOf(step) === "review"
+            ? { outcome: "approve", decisions: [] }
+            : { outcome: "pull-request", url: PULL_REQUEST, decisions: [] },
+        started,
+      );
+      const forge = WorkflowForge.of({
+        ...unavailable,
+        pullRequests: {
+          ...unavailable.pullRequests,
+          read: () =>
+            Effect.sync(
+              () =>
+                ({
+                  state: landed ? "merged" : "open",
+                  mergeability: "mergeable",
+                  url: PULL_REQUEST,
+                  headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+                  checks: [{ name: "test", status: "success", description: null, url: null }],
+                }) as never,
+            ),
+          act: () => Effect.sync(() => void (landed = true)),
+        },
+      });
+      let mainChecks = 0;
+      const baseTouchedSinceFork = () =>
+        Effect.suspend(() =>
+          ++mainChecks <= 6 ? Effect.fail(new Error("cannot lock ref")) : Effect.succeed(false),
+        );
+
+      yield* runFactory(
+        depsOver(tasks, settings, [], baseTouchedSinceFork),
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* startedBy(yield* tickAt(0));
+          const run = yield* taskRun;
+          yield* waitAsked(run.runId, 1);
+          expect(mainChecks).toBe(6);
+          yield* workflows.answer(run.runId, "needs-you/1", { choice: "retry" });
+          yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+        }),
+        { agents, forge },
+      );
+
+      expect(mainChecks).toBe(7);
+      expect(started.map((input) => input.origin.step)).toEqual([
+        "build/1",
+        "review/1",
+        "review/2",
+      ]);
+      const { entries } = yield* tasks.timeline(task.id);
+      expect(statesOf(entries)).toEqual([
+        "ready>building",
+        "building>reviewing",
+        "reviewing>needs-you",
+        "needs-you>reviewing",
+        "reviewing>done",
+      ]);
+      expect(
+        entries.find((entry) => entry.type === "state" && entry.to === "needs-you"),
+      ).toMatchObject({
+        reason: expect.stringMatching(
+          /failed 6 times in a row\. Last error: .*cannot lock ref.*Make sure that checkout can fetch origin/,
+        ),
+      });
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
 it.effect("cancelling a task's run drops the task", () =>
   Effect.gen(function* () {
     const tasks = yield* FactoryTasks.FactoryTasks;
