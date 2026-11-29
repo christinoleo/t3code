@@ -9558,7 +9558,7 @@
   "ba2518918ccea00d": "Se añade a las instrucciones de cada worker, para reglas que siguen los agentes de este proyecto.",
   "0161a422b2d7ee07": "Instrucciones de la factory",
   "7529c93fee9c26be": "Etiqueta de entrada",
-  "391fc9c4112e2c14": "Un issue del tracker del proyecto que recibe esta etiqueta se convierte en una tarea. Solo cuentan las etiquetas añadidas después de que la factory se activó por primera vez. Vacío lo desactiva.",
+  "16879281d66046dc": "Un issue del tracker del proyecto que recibe esta etiqueta se convierte en una tarea. Solo cuentan las etiquetas añadidas después de que la factory se activó por primera vez: para encolar un issue etiquetado antes, quita la etiqueta y vuelve a añadirla. Vacío lo desactiva.",
   "efa7de0002a4aaa9": "Proyecto de PostHog",
   "9af3cd9b74d3d3f0": "La página del proyecto en PostHog, tal como aparece en la barra de direcciones.",
   "9ecb571ec7eff943": "Clave de API de PostHog",
