@@ -1,9 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import {
-  factoryPullRequestNumber,
-  groupFactoryTasks,
-} from "@t3tools/client-runtime/state/factory";
+import { factoryPullRequestNumber, groupFactoryTasks } from "@t3tools/client-runtime/state/factory";
 import {
   type EnvironmentId,
   type FactorySourceTask,

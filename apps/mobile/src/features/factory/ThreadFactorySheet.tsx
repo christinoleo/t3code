@@ -1,8 +1,5 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  factoryPullRequestNumber,
-  groupFactoryTasks,
-} from "@t3tools/client-runtime/state/factory";
+import { factoryPullRequestNumber, groupFactoryTasks } from "@t3tools/client-runtime/state/factory";
 import type {
   EnvironmentId,
   FactorySourceTask,
@@ -22,10 +19,14 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useEnvironments } from "../../state/environments";
 import { useFactorySourceThread } from "../../state/factory";
 import { useLinkedThreadReach } from "../../state/linkedThread";
-import { subagentThreadTarget, type SubagentThreadTarget } from "../threads/threadAgentsPresentation";
+import {
+  subagentThreadTarget,
+  type SubagentThreadTarget,
+} from "../threads/threadAgentsPresentation";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 const STATE_WORDS = {
@@ -184,7 +185,13 @@ function FactoryTaskRow(props: {
           accessibilityLabel={gt("Open pull request {number}", {
             number: factoryPullRequestNumber(task.pullRequest) ?? "",
           })}
-          icon={<SymbolView name="arrow.triangle.pull" size={14} tintColorClassName="accent-foreground-muted" />}
+          icon={
+            <SymbolView
+              name={PullRequestGlyph.pullRequest}
+              size={14}
+              tintColorClassName="accent-foreground-muted"
+            />
+          }
           label={gt("Pull request")}
           detail={factoryPullRequestNumber(task.pullRequest)}
           onPress={() => props.onOpenPullRequest(task.pullRequest!)}
@@ -200,7 +207,11 @@ function FactoryTaskRow(props: {
               worker.running ? (
                 <ActivityIndicator size="small" />
               ) : (
-                <SymbolView name="person.2" size={14} tintColorClassName="accent-foreground-muted" />
+                <SymbolView
+                  name="person.2"
+                  size={14}
+                  tintColorClassName="accent-foreground-muted"
+                />
               )
             }
             label={worker.step}

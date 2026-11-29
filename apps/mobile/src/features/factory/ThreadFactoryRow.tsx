@@ -21,7 +21,9 @@ export function ThreadFactoryRow(props: {
   const needsYou = open.filter((task) => task.state === "needs-you").length;
   const summary = [
     open.length > 0 ? gt("{count} open", { count: open.length }) : null,
-    needsYou > 0 ? gt("{count, plural, one {# needs you} other {# need you}}", { count: needsYou }) : null,
+    needsYou > 0
+      ? gt("{count, plural, one {# needs you} other {# need you}}", { count: needsYou })
+      : null,
     finished.length > 0 ? gt("{count} done", { count: finished.length }) : null,
   ]
     .filter((part) => part !== null)
@@ -48,9 +50,7 @@ export function ThreadFactoryRow(props: {
       <SymbolView
         name="wrench.and.screwdriver"
         size={12}
-        tintColorClassName={
-          needsYou > 0 ? "accent-warning-foreground" : "accent-foreground-muted"
-        }
+        tintColorClassName={needsYou > 0 ? "accent-warning-foreground" : "accent-foreground-muted"}
       />
       <Text className="text-xs text-foreground-muted">{factoryLabel}</Text>
       <View className="min-w-0 flex-1">

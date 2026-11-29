@@ -23,7 +23,14 @@ const task = (key: string, state: TaskState, workerThreadId?: string) => ({
   workers:
     workerThreadId === undefined
       ? []
-      : [{ threadId: ThreadId.make(workerThreadId), environmentId: here, step: "build/1", running: true }],
+      : [
+          {
+            threadId: ThreadId.make(workerThreadId),
+            environmentId: here,
+            step: "build/1",
+            running: true,
+          },
+        ],
 });
 
 const SOURCES: Record<string, FactorySources> = {

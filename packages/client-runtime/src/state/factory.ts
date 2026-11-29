@@ -84,7 +84,13 @@ export function createFactorySourceAtoms<E>(options: {
     ).pipe(Atom.withLabel(`factory:thread-state:${threadKey}`)),
   );
 
-  return { sourcesAtom, threadKeysAtom, unfiledWorkerStatesAtom, sourceThreadAtom, threadStateAtom };
+  return {
+    sourcesAtom,
+    threadKeysAtom,
+    unfiledWorkerStatesAtom,
+    sourceThreadAtom,
+    threadStateAtom,
+  };
 }
 
 export const groupFactoryTasks = (tasks: ReadonlyArray<FactorySourceTask>) => ({
