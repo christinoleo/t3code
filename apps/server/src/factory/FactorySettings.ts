@@ -9,6 +9,7 @@ import {
   type FactoryProjectSettingsPatch,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -47,9 +48,23 @@ export const configure = Effect.fn("FactorySettings.configure")(function* (
       message: `No project ${projectId} on this environment.`,
     });
   }
-  const current = factoryProjectSettingsOf(yield* settings.getSettings, projectId);
+  const saved = yield* settings.getSettings;
+  const current = factoryProjectSettingsOf(saved, projectId);
   const now = DateTime.formatIso(yield* DateTime.now);
-  const next = factorySettingsPatch(current, projectId, patch, now);
+  const next = factorySettingsPatch(
+    current,
+    projectId,
+    patch,
+    now,
+    resolveProjectSettings(saved, projectId, project.value).settings.defaultModelSelection,
+  );
+  if (next === null) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message:
+        "The factory would have no model to start agents with: set `builder`, or give the project a default model first.",
+    });
+  }
   if (next.turnsOn) {
     yield* connections.bindProject({
       projectId,

@@ -573,6 +573,84 @@ it.effect(
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
+it.effect(
+  "a builder set while a task waits in Needs you starts its retry, and reviews with it",
+  () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const task = yield* tasks.create(
+        { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+        PERSON,
+      );
+      const builder = { instanceId: "codex", model: "gpt-build" };
+      const started: Array<Started> = [];
+      const agents = WorkflowAgents.of({
+        start: (input) =>
+          Effect.suspend(() => {
+            started.push(input);
+            return input.model === undefined
+              ? Effect.fail(
+                  new WorkflowAgentError({ reason: "Project alpha has no default model." }),
+                )
+              : Effect.succeed({ threadId: `thread-${input.origin.step}`, turnId: input.key });
+          }),
+        result: (turn) =>
+          Effect.succeed({
+            ending: "completed" as const,
+            detail: "",
+            reply: "",
+            output:
+              kindOf(started.find((input) => input.key === turn.turnId)!.origin.step) === "build"
+                ? { outcome: "pull-request", url: PULL_REQUEST, decisions: [] }
+                : { outcome: "approve", decisions: [] },
+          }),
+        interrupt: () => Effect.succeed("ended" as const),
+      });
+      const forge = WorkflowForge.of({
+        ...unavailable,
+        pullRequests: {
+          ...unavailable.pullRequests,
+          read: () =>
+            Effect.succeed({
+              state: "open",
+              mergeability: "mergeable",
+              url: PULL_REQUEST,
+              headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+              checks: [{ name: "test", status: "success", description: null, url: null }],
+            } as never),
+          act: () => Effect.void,
+        },
+      });
+
+      yield* runFactory(
+        depsOver(tasks, settings),
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* startedBy(yield* tickAt(0));
+          const run = yield* taskRun;
+          yield* waitAsked(run.runId, 1);
+          yield* Ref.set(
+            settings,
+            decodeSettings({
+              factory: { projects: { alpha: { enabled: true, builder, budgets: PATIENT } } },
+            }),
+          );
+          yield* workflows.answer(run.runId, "needs-you/1", { choice: "retry" });
+          yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+        }),
+        { agents, forge },
+      );
+
+      expect(started.map((input) => [input.origin.step, input.model?.model])).toEqual([
+        ...Array.from({ length: 6 }, (_, index) => [`build/${index + 1}`, undefined]),
+        ["build/7", "gpt-build"],
+        ["review/1", "gpt-build"],
+      ]);
+      expect((yield* tasks.get(task.id)).state).toBe("done");
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
 it.effect("a Needs you outlives a restart, and Leo's comment on the task answers it", () =>
   Effect.gen(function* () {
     const tasks = yield* FactoryTasks.FactoryTasks;

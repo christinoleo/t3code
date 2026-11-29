@@ -2,6 +2,7 @@ import {
   type Decision,
   type FactoryBudgets,
   FactoryProjectSettings,
+  type ModelSelection,
   ProjectId,
   type ServerSettingsError,
   TASK_LABEL,
@@ -231,7 +232,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           };
         }),
       );
-      const settings = yield* step(
+      let settings = yield* step(
         "settings",
         { returns: FactoryProjectSettings },
         deps.projectSettings(ProjectId.make(task.scope)),
@@ -355,8 +356,16 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
         return given;
       });
+      const rereadSettings = Effect.fnUntraced(function* () {
+        settings = yield* step(
+          `settings/${asked}`,
+          { returns: FactoryProjectSettings },
+          deps.projectSettings(ProjectId.make(task.scope)),
+        );
+      });
       const needsYou = Effect.fnUntraced(function* (reason: string, pullRequest?: string) {
         const said = (yield* raise(reason, RETRY, pullRequest))?.reason?.trim() ?? "";
+        yield* rereadSettings();
         return said === "" ? {} : { "Leo's answer": said };
       });
 
@@ -420,7 +429,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
         budget: number,
         judge: (report: A) => Judged,
         decisionsOf: (report: A) => ReadonlyArray<Decision>,
-        provider: string | null,
+        provider: () => string | null,
         launch: (facts: Facts, at: Placement) => AgentOptions<A, unknown>,
         given: Facts,
         pullRequest?: string,
@@ -433,7 +442,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           yield* enter(kind === "review" || kind === "final-review" ? "reviewing" : "building");
           // These skills write to the task store, which issue tools reach only on its own server.
           const placed = yield* place(
-            provider,
+            provider(),
             exclude,
             kind === "research" || kind === "session" || kind === "triage",
           );
@@ -527,7 +536,9 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
       });
 
-      const model = settings.builder === null ? {} : { model: settings.builder };
+      const modelOf = (chosen: ModelSelection | null) => (chosen === null ? {} : { model: chosen });
+      const model = () => modelOf(settings.builder);
+      const builder = () => settings.builder?.instanceId ?? null;
       const base = task.epics.at(-1) ?? MAIN;
       // The worker pushes here from a worktree of its own: a launch refuses a branch that exists,
       // which a retried round's would. An earlier generation's branch outlives it.
@@ -566,7 +577,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             budgets.build,
             judgeWork,
             (report: WorkerReport) => report.decisions,
-            settings.builder?.instanceId ?? null,
+            builder,
             (facts, at) => ({
               brief: briefFor("maestro-worker", task, settings, {
                 ...branchFacts,
@@ -575,7 +586,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
               }),
               title: `${kind === "build" ? "Build" : "Fix"} ${task.key}: ${task.title}`,
               returns: WorkerReport,
-              ...model,
+              ...model(),
               ...where(at),
               workspace: {
                 type: "worktree",
@@ -600,14 +611,15 @@ const taskWorkflow = (deps: FactoryDeps) =>
               ? Effect.succeed(null)
               : Random.nextIntBetween(0, settings.reviewers.length, { halfOpen: true }),
           );
-          const reviewModel = reviewer === null ? undefined : settings.reviewers[reviewer];
+          const reviewModel = () =>
+            (reviewer === null ? undefined : settings.reviewers[reviewer]) ?? settings.builder;
           return yield* Effect.map(
             phase(
               task.integration ? "final-review" : "review",
               budgets.review,
               judgeReview,
               (report: ReviewReport) => report.decisions,
-              reviewModel?.instanceId ?? null,
+              () => reviewModel()?.instanceId ?? null,
               (facts, at) => ({
                 brief: briefFor("maestro-reviewer", task, settings, {
                   ...branchFacts,
@@ -616,7 +628,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
                 }),
                 title: `Review ${task.key}: ${task.title}`,
                 returns: ReviewReport,
-                ...(reviewModel === undefined ? {} : { model: reviewModel }),
+                ...modelOf(reviewModel()),
                 ...where(at),
                 workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
               }),
@@ -816,7 +828,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           budgets.build,
           judgeTicket,
           (report: TicketReport) => report.decisions,
-          settings.builder?.instanceId ?? null,
+          builder,
           (facts, at) => ({
             brief: briefFor("wayfinder", task, settings, {
               Kind: task.kind,
@@ -825,7 +837,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             }),
             title: `${task.kind === "research" ? "Research" : "Open"} ${task.key}: ${task.title}`,
             returns: TicketReport,
-            ...model,
+            ...model(),
             ...where(at),
             workspace: { type: "worktree", baseRef: base, startFromOrigin: true },
           }),
@@ -848,7 +860,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           budgets.build,
           judgeTriage,
           (found: TriageReport) => found.decisions,
-          settings.builder?.instanceId ?? null,
+          builder,
           (facts, at) => ({
             brief: briefFor("triage-issues", task, settings, {
               "Base branch": base,
@@ -857,7 +869,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             }),
             title: `Triage ${task.key}: ${task.title}`,
             returns: TriageReport,
-            ...model,
+            ...model(),
             ...where(at),
             workspace: { type: "worktree", baseRef: base, startFromOrigin: true },
             ...(untrusted ? { interactionMode: "plan" as const, readOnly: true as const } : {}),

@@ -9557,6 +9557,7 @@
   "b9ae51b5be5fe05e": "Builds this project's T3 tasks into merged pull requests on its own, and asks you only what it can't decide. On also turns on Workflows and lists the project's T3 tasks in Issues. Off starts no new tasks; running ones finish.",
   "ecb89362b343e9a6": "Builder model",
   "8f5c618a561c587b": "Builds each task. Unset uses the project's default model.",
+  "4db70cc0e3b31b31": "Ten projekt nie ma domyślnego modelu, więc fabryka nie może uruchamiać agentów. Wybierz model budujący albo ustaw domyślny model projektu.",
   "f7d20782e2767848": "Project default",
   "af7d6b87081459da": "Review models",
   "97700737415859cf": "Each review picks one at random, so the reviewer is never the agent that built it. None uses the builder model.",

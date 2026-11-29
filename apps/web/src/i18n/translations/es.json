@@ -9548,6 +9548,7 @@
   "b9ae51b5be5fe05e": "Convierte por sí solo las tareas de T3 de este proyecto en pull requests fusionados y solo te pregunta lo que no puede decidir. Activado también activa Workflows y muestra las tareas de T3 del proyecto en Issues. Desactivado no inicia tareas nuevas; las que están en curso terminan.",
   "ecb89362b343e9a6": "Modelo de build",
   "8f5c618a561c587b": "Construye cada tarea. Sin definir usa el modelo predeterminado del proyecto.",
+  "4db70cc0e3b31b31": "Este proyecto no tiene un modelo predeterminado, así que la fábrica no puede iniciar agentes. Elige un modelo de compilación o define el modelo predeterminado del proyecto.",
   "f7d20782e2767848": "Predeterminado del proyecto",
   "af7d6b87081459da": "Modelos de revisión",
   "97700737415859cf": "Cada revisión elige uno al azar, así que el revisor nunca es el agente que lo construyó. Ninguno usa el modelo de build.",

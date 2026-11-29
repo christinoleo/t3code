@@ -9550,6 +9550,7 @@
   "b9ae51b5be5fe05e": "Transforme seule les tâches T3 de ce projet en pull requests fusionnées, et ne vous demande que ce qu’elle ne peut pas décider. Activée, elle active aussi Workflows et affiche les tâches T3 du projet dans Issues. Désactivée, elle ne lance aucune nouvelle tâche ; celles en cours se terminent.",
   "ecb89362b343e9a6": "Modèle de build",
   "8f5c618a561c587b": "Construit chaque tâche. Non défini, utilise le modèle par défaut du projet.",
+  "4db70cc0e3b31b31": "Ce projet n'a pas de modèle par défaut, donc l'usine ne peut pas démarrer d'agents. Choisissez un modèle de construction ou définissez le modèle par défaut du projet.",
   "f7d20782e2767848": "Défaut du projet",
   "af7d6b87081459da": "Modèles de revue",
   "97700737415859cf": "Chaque revue en choisit un au hasard, donc le relecteur n’est jamais l’agent qui a construit. Aucun utilise le modèle de build.",
