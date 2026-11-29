@@ -207,6 +207,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["issues"],
+    caller: Partial<McpInvocationContext.McpInvocationScope> = {},
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -214,13 +215,76 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation(capabilities),
+        ...caller,
+      }),
       Effect.provide(layerDependencies),
     );
   return { links, call };
 });
 
 describe("issue toolkit handlers", () => {
+  it.effect("an issue a thread files on GitHub names that thread for the factory", () =>
+    Effect.gen(function* () {
+      const bodies = yield* Ref.make<ReadonlyArray<string>>([]);
+      const harness = yield* makeHarness(
+        [],
+        Layer.mock(IssueService.IssueService)({
+          projectScope: (projectId) =>
+            Effect.succeed({
+              projectId,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "t3tools/t3code",
+            }),
+          create: (input) =>
+            Ref.update(bodies, (seen) => [...seen, input.body]).pipe(
+              Effect.as({
+                key: "8",
+                url: "https://github.com/t3tools/t3code/issues/8",
+                displayKey: "#8",
+              }),
+            ),
+        }),
+      );
+      yield* harness.call("create_issue", { title: "Build it", body: "Do the thing." });
+      yield* harness.call(
+        "create_issue",
+        { title: "From afar", projectId: PROJECT_ID },
+        ["issues"],
+        {
+          thread: undefined,
+          client: {
+            sessionId: "peer",
+            label: "laptop",
+            access: "full-access",
+            linked: true,
+            senderThread: {
+              environmentId: EnvironmentId.make("laptop"),
+              threadId: ThreadId.make("planning"),
+              title: "Planning",
+            },
+          },
+        },
+      );
+      yield* harness.call(
+        "create_issue",
+        { title: "By a client", projectId: PROJECT_ID },
+        ["issues"],
+        {
+          thread: undefined,
+          client: { sessionId: "cli", label: "cli", access: "full-access" },
+        },
+      );
+      expect(yield* Ref.get(bodies)).toEqual([
+        "Do the thing.\n\n<!-- t3-source: environment-1/thread-1 -->",
+        "<!-- t3-source: laptop/planning -->",
+        "",
+      ]);
+    }),
+  );
+
   it.effect("returns a Linear issue by URL with one issue read left before the rate limit", () =>
     Effect.gen(function* () {
       const tracker = IssueTrackerKind.make("linear");

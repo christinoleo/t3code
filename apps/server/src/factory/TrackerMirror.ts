@@ -23,6 +23,7 @@ import {
   type TaskEntry,
   type TaskId,
 } from "./FactoryTasks.ts";
+import { authorOfIssue } from "./issueSource.ts";
 import { isOpen } from "./taskModel.ts";
 
 export type MirrorIssues = Pick<
@@ -126,7 +127,7 @@ export const intake = Effect.fn("TrackerMirror.intake")(function* (
             body: detail.body,
             external: { ref, url: detail.url },
           },
-          { kind: "tracker", url: detail.url },
+          authorOfIssue(detail),
         );
         yield* seenOf(task).set({
           wasOpen: true,

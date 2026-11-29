@@ -1049,6 +1049,8 @@ interface FakeIssue {
   closedAs?: string | undefined;
   readonly refusesLabels?: boolean;
   readonly readOnly?: boolean;
+  readonly body?: string;
+  readonly author?: string;
 }
 
 const GITHUB_STATES = [
@@ -1102,7 +1104,8 @@ const fakeTracker = (issues: ReadonlyArray<FakeIssue> = []) => {
         const issue = find(input.key);
         return {
           ...summary(issue),
-          body: `Body of ${issue.key}`,
+          body: issue.body ?? `Body of ${issue.key}`,
+          author: { login: issue.author ?? VIEWER_LOGIN, name: null, avatarUrl: null },
           createdAt: "2026-11-28T08:00:00.000Z",
           state: issue.open
             ? { category: "open", name: "Open" }
@@ -1220,6 +1223,34 @@ it.effect("tracker intake files each issue labelled after the factory was turned
     ]);
     expect(github.reads.filter((key) => key === "1")).toEqual(["1"]);
     expect(github.reads).not.toContain("3");
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect("an issue its thread filed groups at that thread, unless someone else opened it", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(ON_AT_NINE);
+    const filedFrom = "Plan it.\n\n<!-- t3-source: laptop/planning%3A1 -->";
+    const github = fakeTracker([
+      issue("1", { ...labelledAt("2026-11-28T09:10:00.000Z"), body: filedFrom }),
+      issue("2", {
+        ...labelledAt("2026-11-28T09:10:00.000Z"),
+        body: filedFrom,
+        author: "stranger",
+      }),
+      issue("3", labelledAt("2026-11-28T09:10:00.000Z")),
+    ]);
+
+    yield* runFactory(depsOver(tasks, settings, [], undefined, github.issues), tick(0), {
+      agents: scripted(() => "never"),
+    });
+
+    const { items } = yield* tasks.list({ scope: "alpha", state: "all", limit: 10 });
+    expect(Object.fromEntries(items.map((task) => [task.external?.ref.key, task.author]))).toEqual({
+      "1": { kind: "agent", environmentId: "laptop", threadId: "planning:1" },
+      "2": { kind: "tracker", url: issueUrl("2") },
+      "3": { kind: "tracker", url: issueUrl("3") },
+    });
   }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 

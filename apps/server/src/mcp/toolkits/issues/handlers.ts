@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { withSourceLine } from "../../../factory/issueSource.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
@@ -59,6 +60,14 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+
+  const callerSource = Effect.fn("IssuesToolkit.callerSource")(function* () {
+    const scope = yield* McpInvocationContext.requireMcpCapability("issues");
+    if (scope.thread !== undefined) {
+      return { environmentId: scope.environmentId, threadId: scope.thread.threadId };
+    }
+    return scope.client?.senderThread;
+  });
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -237,10 +246,15 @@ const make = Effect.gen(function* () {
     create_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+        const body = input.body ?? "";
+        const source = yield* callerSource();
         const created = yield* issues.create({
           ...scope,
           title: input.title,
-          body: input.body ?? "",
+          body:
+            source === undefined || scope.tracker !== "github"
+              ? body
+              : withSourceLine(body, source),
           labels: input.labels ?? [],
           assignees: input.assignees ?? [],
           ...(input.relations === undefined ? {} : { relations: input.relations }),
