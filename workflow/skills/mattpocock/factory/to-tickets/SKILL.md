@@ -48,7 +48,7 @@ Give each ticket its **blocking edges**: the other tickets that must complete be
 
 ### 5. Quiz the user
 
-When the source is the conversation or a plan, not a spec issue, run `replan` on the draft breakdown first so every stated requirement has a ticket.
+Run `replan` on the draft breakdown first, against its source, whatever that is: conversation, plan or spec issue. Every requirement needs a ticket: each user story, implementation decision, resolved question it cites (UI, settings, docs included) and acceptance criterion. Keep the result as a **coverage table**: one row per requirement, naming the ticket that delivers it, or "out of scope" with the user's say-so. A requirement with no ticket is a missing ticket. A requirement split across tickets names each one.
 
 Present the proposed breakdown as a numbered list. For each ticket, show:
 
@@ -77,7 +77,7 @@ Work the **frontier**: any ticket whose blockers are all done. For a purely line
 
 For a ticket only a person can do (credentials, a third-party dashboard), label it `ready-for-human` (on `t3`, make it a `kind/task`) instead and write its steps as a numbered checklist: the links, the values to enter, and how to confirm each step worked.
 
-Do NOT close or modify any parent issue.
+Do NOT close or edit the body of any parent issue. When the tickets have a parent, post the coverage table as one comment on it, headed `Coverage`, with each ticket's real identifier. The final review checks the work against it.
 
 If a `maestro <owner/repo>` thread exists (`t3_thread_list` with `titleContains`), send it `dispatch now` with `t3_thread_send`, so a paused maestro picks the new issues up.
 

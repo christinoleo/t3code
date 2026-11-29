@@ -105,6 +105,17 @@ Label an epic `integration` at intake when its tickets cannot each land green on
 - Builders branch from it and open their PR against it. Reviewers merge into it, then close the sub-issue themselves, since GitHub closes issues only from merges into the default branch.
 - When every sub-issue is closed, the dispatcher opens a PR from `epic/<n>` to the default branch that closes the epic, labels the epic `ready-for-review` so a maestro reviewer reviews and merges that PR like any other, and sends the master `#<n> epic in final review <pr url>`.
 
+## Switch over
+
+Before you switch a project from one system to the one that replaces it, such as `queue.sh` to the built-in factory, pass this gate. Only then turn the old one off. Merged PRs and closed tickets show that work landed, not that it works.
+
+1. **Spec against main.** Walk the spec's `Coverage` table, or every user story and implementation decision, against the code on main, as `maestro-reviewer`'s integration paragraph does. Each _partial_ or _missing_ row gets fixed first, or the user says to switch without it.
+2. **Config against the spec.** Check each setting you are about to set against what the spec says: which machine owns what, models, budgets, labels.
+3. **Use it the way the user will.** Drive the new system in a real client (`test-t3-app`, `test-t3-mobile`), on one small real task, from start to finish. Check that the user can see each state where the spec says it shows, that the tracker gets updated and closed, that Needs you reaches the user and the answer resumes the task, and that finished threads get settled.
+4. **Tell the user the gaps before switching.** Ask whether to switch with them.
+
+Once switched, treat any surprise as a sign the gate missed something: the old system still running, a setting missing, something the user can't see. Stop and go back to the gate for that area, then go on. Don't patch it and carry on.
+
 ## Dispatcher
 
 This section is for the maestro thread. The daemon does the same retry, dispatch, epic and master-notice steps in `queue.sh`, minus nudges, `provider:` labels and the heartbeat; it stops a stalled thread with `t3 thread stop`. A worker it cannot start gets `needs-help` with the start error instead of a requeue. Unlike step 4 of the first tick, it requeues every `in-progress` issue that no live `mw-<n>` thread holds, whoever claimed it; a claim it did not make (no `maestro: claimed` comment since the label was last added) goes back to the queue without costing an attempt. A worker whose run ended `cancelled` or `failed`, as when the T3 server restarts or the provider process exits, gets a `maestro: infra` comment and a fresh worker without costing an attempt, until 5 such deaths in a row label `needs-help`.
