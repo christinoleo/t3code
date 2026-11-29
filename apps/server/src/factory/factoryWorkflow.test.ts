@@ -1485,7 +1485,9 @@ it.effect("Leo's issue comment answers Needs you, even on an issue that refuses 
         const run = yield* taskRun;
         yield* waitAsked(run.runId, 1);
         yield* tick(1);
-        expect(github.posted.filter((post) => post.body.includes("Needs you"))).toEqual([]);
+        const bodies = github.posted.map((post) => post.body);
+        expect(bodies.some((body) => body.includes("is now Building"))).toBe(true);
+        expect(bodies.filter((body) => /Needs you|Which API\?/.test(body))).toEqual([]);
 
         mirrored.updatedAt = github.later();
         mirrored.comments.push({
