@@ -1014,6 +1014,27 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }),
   );
 
+  const openQuestions: Workflows["Service"]["openQuestions"] = Stream.unwrap(
+    Effect.gen(function* () {
+      const changes = yield* PubSub.subscribe(store.changes);
+      const read = Effect.map(store.requests, (waits) =>
+        waits.map((wait) => ({
+          runId: wait.run_id,
+          name: wait.name,
+          title: WorkflowStore.questionTitle(wait),
+          askedAt: wait.opened_at,
+        })),
+      );
+      return Stream.concat(
+        Stream.fromEffect(read),
+        Stream.fromSubscription(changes).pipe(
+          Stream.debounce(WATCH_SETTLE),
+          Stream.mapEffect(() => read),
+        ),
+      ).pipe(Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)));
+    }),
+  );
+
   /**
    * A signal to a question, as its wait receives it: with who sent it and when, which the sender
    * does not get to say. Undefined for a wait that is not a question, or one asked before answers
@@ -1392,6 +1413,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }, Effect.scoped),
     questions,
     counts,
+    openQuestions,
     stored: Effect.fn("Workflows.stored")(function* (prefix) {
       return (yield* keyValues.list(prefix)).map((row) => ({
         key: row.key,
