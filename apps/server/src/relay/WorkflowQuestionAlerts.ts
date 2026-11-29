@@ -12,7 +12,7 @@ import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 const questionAlertId = (question: Pick<OpenQuestion, "runId" | "name">) =>
   ThreadId.make(`workflow-question:${question.runId}:${question.name}`);
 
-export function workflowQuestionActivity(
+function workflowQuestionActivity(
   environmentId: EnvironmentId,
   question: OpenQuestion,
 ): RelayAgentActivityState {
@@ -38,9 +38,7 @@ export const layer = Layer.effectDiscard(
     yield* workflows.openQuestions.pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* (questions) {
-          const open = new Map(
-            questions.map((question) => [questionAlertId(question), question]),
-          );
+          const open = new Map(questions.map((question) => [questionAlertId(question), question]));
           for (const [id, question] of open) {
             yield* relay.publishActivity(id, workflowQuestionActivity(environmentId, question));
           }

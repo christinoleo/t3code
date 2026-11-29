@@ -22,9 +22,10 @@ const question = (runId: string, name: string, title: string): OpenQuestion => (
 it.effect("alerts each open Workflows question, and clears only the one that closed", () =>
   Effect.gen(function* () {
     const lists = yield* Queue.unbounded<ReadonlyArray<OpenQuestion>>();
-    const published = yield* Queue.unbounded<
-      readonly [string, RelayAgentActivityState["phase"] | null, string | null]
-    >();
+    const published =
+      yield* Queue.unbounded<
+        readonly [string, RelayAgentActivityState["phase"] | null, string | null]
+      >();
     yield* Layer.build(WorkflowQuestionAlerts.layer).pipe(
       Effect.provideService(
         Workflows.Workflows,
