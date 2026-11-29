@@ -324,7 +324,7 @@ function CheckoutFactory({
       <SettingsRow
         title={gt("Intake label")}
         description={gt(
-          "An issue on the project's tracker that gets this label becomes a task. Only labels added after the factory first turned on count. Empty turns it off.",
+          "An issue on the project's tracker that gets this label becomes a task. Only labels added after the factory first turned on count: to queue an issue labelled earlier, remove the label and add it again. Empty turns it off.",
         )}
         control={
           <Input

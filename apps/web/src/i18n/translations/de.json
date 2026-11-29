@@ -9561,7 +9561,7 @@
   "ba2518918ccea00d": "Wird jedem Briefing eines Workers hinzugefügt, für Regeln, denen die Agents dieses Projekts folgen.",
   "0161a422b2d7ee07": "Factory-Anweisungen",
   "7529c93fee9c26be": "Intake-Label",
-  "391fc9c4112e2c14": "Ein Issue im Tracker des Projekts, das dieses Label erhält, wird zu einer Aufgabe. Es zählen nur Labels, die nach dem ersten Einschalten der Factory hinzugefügt wurden. Leer schaltet es aus.",
+  "16879281d66046dc": "Ein Issue im Tracker des Projekts, das dieses Label erhält, wird zu einer Aufgabe. Es zählen nur Labels, die nach dem ersten Einschalten der Factory hinzugefügt wurden: Um ein früher gelabeltes Issue einzureihen, entferne das Label und füge es erneut hinzu. Leer schaltet es aus.",
   "efa7de0002a4aaa9": "PostHog-Projekt",
   "9af3cd9b74d3d3f0": "Die Seite des Projekts in PostHog, wie sie in der Adressleiste steht.",
   "9ecb571ec7eff943": "PostHog-API-Schlüssel",

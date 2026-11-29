@@ -32,7 +32,7 @@ const FactoryConfigureTool = Tool.make("factory_configure", {
     IssueTrackerConnections.IssueTrackerConnections,
   ],
   description:
-    "Read or change a project's software factory, which builds its T3 tasks into merged PRs. `enabled: true` also turns on Workflows and shows the project's T3 tasks in Issues; false starts no new tasks while running ones finish. Omitted fields are unchanged; with only `projectId` it reads. Live full-access or default caller thread only.",
+    "Read or change a project's software factory, which builds its T3 tasks into merged PRs. `enabled: true` also turns on Workflows and shows the project's T3 tasks in Issues; false starts no new tasks while running ones finish. Tracker intake takes only issues that get its label after the first turn-on, so an issue labelled before is skipped until the label is removed and added again. Omitted fields are unchanged; with only `projectId` it reads. Live full-access or default caller thread only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,

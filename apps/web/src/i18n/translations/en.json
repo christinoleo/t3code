@@ -9567,7 +9567,7 @@
   "ba2518918ccea00d": "Added to every worker's brief, for rules this project's agents follow.",
   "0161a422b2d7ee07": "Factory instructions",
   "7529c93fee9c26be": "Intake label",
-  "391fc9c4112e2c14": "An issue on the project's tracker that gets this label becomes a task. Only labels added after the factory first turned on count. Empty turns it off.",
+  "16879281d66046dc": "An issue on the project's tracker that gets this label becomes a task. Only labels added after the factory first turned on count: to queue an issue labelled earlier, remove the label and add it again. Empty turns it off.",
   "efa7de0002a4aaa9": "PostHog project",
   "9af3cd9b74d3d3f0": "The project's page in PostHog, as its address bar shows it.",
   "9ecb571ec7eff943": "PostHog API key",

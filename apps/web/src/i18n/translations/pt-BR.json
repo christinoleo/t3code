@@ -9559,7 +9559,7 @@
   "ba2518918ccea00d": "Adicionado às instruções de cada worker, para regras que os agentes deste projeto seguem.",
   "0161a422b2d7ee07": "Instruções da factory",
   "7529c93fee9c26be": "Rótulo de entrada",
-  "391fc9c4112e2c14": "Uma issue no tracker do projeto que recebe este rótulo vira uma tarefa. Só contam rótulos adicionados depois que a factory foi ligada pela primeira vez. Vazio desliga.",
+  "16879281d66046dc": "Uma issue no tracker do projeto que recebe este rótulo vira uma tarefa. Só contam rótulos adicionados depois que a factory foi ligada pela primeira vez: para enfileirar uma issue rotulada antes, remova o rótulo e adicione de novo. Vazio desliga.",
   "efa7de0002a4aaa9": "Projeto do PostHog",
   "9af3cd9b74d3d3f0": "A página do projeto no PostHog, como aparece na barra de endereços.",
   "9ecb571ec7eff943": "Chave de API do PostHog",
