@@ -43,6 +43,8 @@ Use the `maestro` skill and run as the maestro dispatcher for <owner/repo>. Mast
 
 ### Intake
 
+When the project's tracker is T3's task store (`t3`, as for t3code), the factory dispatches instead of a maestro: file with `to-tickets` (or `wayfinder` for very large work) through `create_issue`, using `to-tickets`' T3 task template, and file no GitHub issues. The rest of this skill applies to GitHub-tracked repos.
+
 Issues that arrive without triage labels (filed by hand or from outside) go through the `triage-issues` skill first.
 
 Stress-test each requirement with `grilling`, then file tasks with `plan-to-issues`, or with `to-spec` and `to-tickets`. Plan very large work with `wayfinder` first. All of them write sub-issues of a parent, native blocking edges (`gh issue edit <n> --add-blocked-by <m>`), and `ready-for-agent`, in that order: the label goes on last, after every edge exists, or a dispatcher can claim a task whose blocker is not linked yet. Reach for `research`, `domain-modeling`, or `replan` when a requirement is unclear, not as a fixed step. After filing, a maestro thread needs one line with `t3_thread_send`: `dispatch now`. A daemon needs nothing.

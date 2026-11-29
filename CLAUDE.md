@@ -15,3 +15,13 @@ Each rule a maestro review caught twice, and what enforces it. When a correction
 | A comment says only what the code can't: no doc that restates a name or body, no test comment that narrates an assertion | `t3code/no-low-value-comments` for the mechanical shapes; the rest, which no lint can tell from a constraint, by the `no-comments` pass in [maestro-worker](workflow/skills/ak/maestro-worker/SKILL.md) step 5, run again by [review-change](workflow/skills/ak/review-change/SKILL.md) step 4 |
 | An edit of one environment changes a folder icon only when it moved a thread there                                       | The required `reach` argument of `folderIconsPatchAfterEdit` (`packages/contracts/src/threadTags.ts`)                                                                                                                                                                                          |
 | A workflow skill never overwrites a shared upload (`--clobber`)                                                          | `scripts/workflow-skills.test.ts`                                                                                                                                                                                                                                                              |
+
+## Agent skills
+
+### Issue tracker
+
+Work is filed as tasks in T3's task store (`t3`), not as GitHub issues. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single context, glossary in `docs/internals/00_glossary.md`. See `docs/agents/domain.md`.

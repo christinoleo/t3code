@@ -71,7 +71,7 @@ Publish the approved tickets. **How** depends on the tracker `/setup-matt-pocock
 - **Local files** → write one file per ticket under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01` in dependency order (blockers first). Each file's "Blocked by" lists the numbers/titles it depends on. Use the per-ticket file template below: one ticket per file, never a single combined file.
 - **A real issue tracker (GitHub, Linear, …)** → publish one issue per ticket in dependency order (blockers first) so each ticket's blocking edges can reference real identifiers. Use the platform's native blocking relationship where it has one; otherwise set each ticket's "Blocked by" to the blocking issues. If the source was an existing issue, make each ticket its sub-issue (tracker doc's operation). Apply the `ready-for-agent` triage label unless instructed otherwise; the tickets are agent-grabbable by construction. Add it last, after every ticket and every blocking edge exists: a dispatcher can claim a labelled ticket whose blockers are not linked yet.
 
-- **T3's task store (`t3`)** → `create_issue` one task per ticket in dependency order, with its blockers in `relations.blockedBy` on the create itself: there is no `ready-for-agent` label, and a Ready task with no open blocker is taken within a minute. Build tickets need no label (`kind/build` is the default); a ticket only a person can do is `kind/task`. When the tickets come from a wayfinder map, set `relations.parent` to the map, so its build tickets are its children.
+- **T3's task store (`t3`)** → `create_issue` one task per ticket in dependency order, with its blockers in `relations.blockedBy` on the create itself: there is no `ready-for-agent` label, and a Ready task with no open blocker is taken within a minute. Build tickets need no label (`kind/build` is the default); a ticket only a person can do is `kind/task`. When the tickets come from a wayfinder map, set `relations.parent` to the map, so its build tickets are its children. File from the thread that holds the conversation, never with `gh issue create`: that thread becomes each task's source, so the tasks show in its Factory panel. Write each body with the T3 task template below. The agent that builds it gets that body and nothing else, not this conversation, so a reason you know but did not write down is lost.
 
 Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
 
@@ -117,6 +117,28 @@ The end-to-end behaviour this ticket makes work, from the user's perspective, no
 
 </issue-template>
 
-In either form, avoid specific file paths or code snippets: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+<t3-task-template>
+
+## Why
+
+The user's own words from the conversation, quoted verbatim, then the reason the work exists. Not how to build it.
+
+## What the user sees when it's done
+
+What changes for the user, in the setup they really use (web, desktop, phone), as numbered steps they could follow.
+
+## Done means
+
+- Given <a starting state>, when <the user does something in the real flow>, then <what they see>.
+
+Each check runs in the real flow. Seeded or fixture data is not proof.
+
+## Known so far (writer's guesses)
+
+Code pointers and suspected causes, each marked as a guess. Link the project's glossary and ADRs instead of copying them.
+
+</t3-task-template>
+
+In every form, avoid specific file paths or code snippets outside **Known so far**: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
 
 **Related:** It needs a spec or plan (`to-spec`, `replan`). After it, offer `maestro`, with an integration branch when the tickets cannot each land green on main. Ask before switching skills.

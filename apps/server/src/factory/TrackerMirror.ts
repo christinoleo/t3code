@@ -220,9 +220,9 @@ const commentFor = (task: Task, entry: TaskEntry): string | null => {
   if (entry.by.kind === "tracker") return null;
   switch (entry.type) {
     case "state": {
+      if (entry.to === "needs-you") return null;
       const reason = entry.reason === null ? "" : `\n\n${entry.reason}`;
-      const reply = entry.to === "needs-you" ? "\n\nReply here to answer." : "";
-      return `**${displayKey(task)}** is now ${TASK_STATES[entry.to].name}.${reason}${reply}`;
+      return `**${displayKey(task)}** is now ${TASK_STATES[entry.to].name}.${reason}`;
     }
     case "decision":
       return `**Decided:** ${entry.decision.what}\n\n**Why:** ${entry.decision.why}\n\n**Instead of:** ${entry.decision.alternative}`;
