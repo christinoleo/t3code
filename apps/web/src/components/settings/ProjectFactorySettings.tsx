@@ -331,6 +331,25 @@ function CheckoutFactory({
         }
       />
       <SettingsRow
+        title={gt("Check before merging")}
+        description={gt(
+          "A shell command the factory runs on the pull request merged into its current base, right before merging; the base is in $BASE. A failure goes back for a fix round. Empty merges without it.",
+        )}
+      >
+        <div className="mt-3 max-w-2xl pb-3.5">
+          <Input
+            key={factory.checkCommand}
+            className="w-full"
+            defaultValue={factory.checkCommand}
+            aria-label={gt("Check before merging")}
+            onBlur={(event) => {
+              const checkCommand = event.target.value.trim();
+              if (checkCommand !== factory.checkCommand) void save({ checkCommand });
+            }}
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow
         title={gt("Instructions")}
         description={gt("Added to every worker's brief, for rules this project's agents follow.")}
       >

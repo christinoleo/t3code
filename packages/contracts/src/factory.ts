@@ -157,6 +157,8 @@ const projectFields = {
   /** Added to every worker's brief. */
   instructions: Schema.String,
   mergeMethod: PullRequestMergeMethod,
+  /** Run by `sh` on the pull request merged into its base, with the base ref in `$BASE`. Empty skips it. */
+  checkCommand: Schema.String,
 };
 
 const defaulted = <S extends Schema.Top>(schema: S, value: S["Encoded"]) =>
@@ -189,6 +191,10 @@ export const FactoryProjectSettings = Schema.Struct({
   budgets: defaulted(FactoryBudgets, {}),
   instructions: defaulted(projectFields.instructions, ""),
   mergeMethod: defaulted(projectFields.mergeMethod, "squash"),
+  checkCommand: defaulted(
+    projectFields.checkCommand,
+    'vp i && vp run typecheck && vp run check:changed "$BASE"',
+  ),
   intake: defaulted(FactoryIntake, {}),
 });
 export type FactoryProjectSettings = typeof FactoryProjectSettings.Type;

@@ -36,7 +36,9 @@ const VERSION = { server: "server-sha", skills: "skills-sha" };
 // The engine's clock runs as fast as the test lets it, so a busy machine passes hours between
 // two steps. Only a test about a timeout gets a short one.
 const PATIENT = { buildTimeoutMinutes: 525_600, reviewTimeoutMinutes: 525_600 };
-const settingsWith = (projects: Record<string, { readonly enabled: boolean }>) =>
+const settingsWith = (
+  projects: Record<string, { readonly enabled: boolean; readonly checkCommand?: string }>,
+) =>
   decodeSettings({
     factory: {
       projects: Object.fromEntries(
@@ -96,13 +98,14 @@ const depsOver = (
   baseTouchedSinceFork: FactoryDeps["baseTouchedSinceFork"] = () => Effect.succeed(false),
   issues: MirrorIssues = fakeTracker().issues,
   ensureBranch: FactoryDeps["ensureBranch"] = () => Effect.void,
-  placement: Partial<Pick<FactoryDeps, "machines" | "stopOrphan">> = {},
+  overrides: Partial<Pick<FactoryDeps, "machines" | "stopOrphan" | "checkMerged">> = {},
 ): FactoryDeps => ({
   tasks,
   issues,
   machines: reported(() => [[undefined, report(0.1, ["alpha", "beta"])]]),
   stopOrphan: () => Effect.succeed(true),
-  ...placement,
+  checkMerged: () => Effect.succeed({ passed: true, output: "" }),
+  ...overrides,
   enabledProjects: Effect.map(Ref.get(settings), enabledProjects),
   projectSettings: (project) =>
     Effect.map(Ref.get(settings), (all) => factoryProjectSettingsOf(all, project)),
@@ -880,6 +883,121 @@ it.effect(
         ),
       });
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+const mergeableForge = (task: FactoryTasks.Task, landed: { merged: boolean }) =>
+  WorkflowForge.of({
+    ...unavailable,
+    pullRequests: {
+      ...unavailable.pullRequests,
+      read: () =>
+        Effect.sync(
+          () =>
+            ({
+              state: landed.merged ? "merged" : "open",
+              mergeability: "mergeable",
+              url: PULL_REQUEST,
+              workspaceRoot: "/repo",
+              baseBranch: "main",
+              headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+              checks: [{ name: "test", status: "success", description: null, url: null }],
+            }) as never,
+        ),
+      act: () => Effect.sync(() => void (landed.merged = true)),
+    },
+  });
+
+it.effect("a merge with main that fails its check goes back for a fix round, then merges", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+    const task = yield* tasks.create(
+      { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+      PERSON,
+    );
+    const landed = { merged: false };
+    const started: Array<Started> = [];
+    const agents = scripted(
+      (step) =>
+        kindOf(step) === "review"
+          ? { outcome: "approve", decisions: [] }
+          : { outcome: "pull-request", url: PULL_REQUEST, decisions: [] },
+      started,
+    );
+    const checked: Array<Parameters<FactoryDeps["checkMerged"]>[0]> = [];
+    const checkMerged: FactoryDeps["checkMerged"] = (input) =>
+      Effect.sync(() =>
+        checked.push(input) === 1
+          ? { passed: false, output: "error TS2345 in factoryWorkflow.test.ts" }
+          : { passed: true, output: "" },
+      );
+
+    yield* runFactory(
+      depsOver(tasks, settings, [], undefined, undefined, undefined, { checkMerged }),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        const run = yield* taskRun;
+        yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+      }),
+      { agents, forge: mergeableForge(task, landed) },
+    );
+
+    expect(landed.merged).toBe(true);
+    expect(checked).toEqual([
+      {
+        checkout: "/repo",
+        base: "main",
+        head: `factory/${FactoryTasks.displayKey(task)}`,
+        command: 'vp i && vp run typecheck && vp run check:changed "$BASE"',
+      },
+      expect.anything(),
+    ]);
+    expect(started.map((input) => input.origin.step)).toEqual([
+      "build/1",
+      "review/1",
+      "fix/1",
+      "review/2",
+    ]);
+    expect(promptOf(started, "fix/1")).toContain("error TS2345 in factoryWorkflow.test.ts");
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect("a project with no check command merges without checking the merge", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true, checkCommand: "" } }));
+    const task = yield* tasks.create(
+      { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+      PERSON,
+    );
+    const landed = { merged: false };
+    const agents = scripted((step) =>
+      kindOf(step) === "review"
+        ? { outcome: "approve", decisions: [] }
+        : { outcome: "pull-request", url: PULL_REQUEST, decisions: [] },
+    );
+    let checks = 0;
+    const checkMerged: FactoryDeps["checkMerged"] = () =>
+      Effect.sync(() => {
+        checks++;
+        return { passed: false, output: "" };
+      });
+
+    yield* runFactory(
+      depsOver(tasks, settings, [], undefined, undefined, undefined, { checkMerged }),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        const run = yield* taskRun;
+        yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+      }),
+      { agents, forge: mergeableForge(task, landed) },
+    );
+
+    expect(landed.merged).toBe(true);
+    expect(checks).toBe(0);
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
 it.effect("cancelling a task's run drops the task", () =>

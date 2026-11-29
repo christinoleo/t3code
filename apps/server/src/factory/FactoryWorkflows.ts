@@ -4,6 +4,7 @@ import { CommandId, factoryProjectSettingsOf, ProjectId, ThreadId } from "@t3too
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -11,11 +12,13 @@ import { HttpClient } from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import packageJson from "../../package.json" with { type: "json" };
+import { ServerConfig } from "../config.ts";
 import { readFeedbackReports } from "../feedback/FeedbackList.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -29,6 +32,7 @@ import * as FactoryTasks from "./FactoryTasks.ts";
 import { machines, settleLinked, stopOrphan } from "./FactoryPlacement.ts";
 import { enabledProjects } from "./FactorySettings.ts";
 import { MAIN, makeFactoryWorkflows } from "./factoryWorkflow.ts";
+import { runMergedCheck } from "./mergedCheck.ts";
 import { ciOnMain } from "./intake/ciOnMain.ts";
 import { externalIssues } from "./intake/externalIssues.ts";
 import { posthogErrors } from "./intake/posthogErrors.ts";
@@ -46,11 +50,27 @@ export const layer = Layer.effect(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const sql = yield* SqlClient.SqlClient;
     const http = yield* HttpClient.HttpClient;
+    const processes = yield* ProcessRunner.ProcessRunner;
+    const { worktreesDir } = yield* ServerConfig;
+    const path = yield* Path.Path;
     const gitFor = (operation: string) => (cwd: string, args: ReadonlyArray<string>) =>
       Effect.map(vcs.execute({ operation, cwd, args, timeoutMs: 120_000 }), (result) =>
         result.stdout.trim(),
       );
     const git = gitFor("factory.baseTouchedSinceFork");
+    const fetchPair = (checkout: string, base: string, head: string) => {
+      const refs = [`refs/remotes/origin/${base}`, `refs/remotes/origin/${head}`] as const;
+      return Effect.as(
+        git(checkout, [
+          "fetch",
+          "--quiet",
+          "origin",
+          `+refs/heads/${base}:${refs[0]}`,
+          `+refs/heads/${head}:${refs[1]}`,
+        ]),
+        refs,
+      );
+    };
     const head = (cwd: string) =>
       gitFor("factory.version")(cwd, ["rev-parse", "HEAD"]).pipe(
         Effect.map((sha) => (sha === "" ? null : sha)),
@@ -60,7 +80,7 @@ export const layer = Layer.effect(
       onNone: () => Effect.succeed(`v${packageJson.version}`),
       onSome: head,
     });
-    const skills = (yield* Path.Path).join(NodeOS.homedir(), ".agents", "skills", "maestro-worker");
+    const skills = path.join(NodeOS.homedir(), ".agents", "skills", "maestro-worker");
     const files = (listed: string) => listed.split("\n").filter((file) => file !== "");
     const services = yield* Effect.context<
       | HostResources.HostResources
@@ -120,19 +140,28 @@ export const layer = Layer.effect(
         base,
         head,
       }) {
-        const [baseRef, headRef] = [`refs/remotes/origin/${base}`, `refs/remotes/origin/${head}`];
-        yield* git(checkout, [
-          "fetch",
-          "--quiet",
-          "origin",
-          `+refs/heads/${base}:${baseRef}`,
-          `+refs/heads/${head}:${headRef}`,
-        ]);
+        const [baseRef, headRef] = yield* fetchPair(checkout, base, head);
         const from = yield* git(checkout, ["merge-base", baseRef, headRef]);
         const moved = new Set(files(yield* git(checkout, ["diff", "--name-only", from, baseRef])));
         if (moved.size === 0) return false;
         const changes = files(yield* git(checkout, ["diff", "--name-only", from, headRef]));
         return changes.some((file) => moved.has(file));
+      }),
+      checkMerged: Effect.fn("FactoryWorkflows.checkMerged")(function* ({
+        checkout,
+        base,
+        head,
+        command,
+      }) {
+        const [baseRef, headRef] = yield* fetchPair(checkout, base, head);
+        const id = yield* Effect.sync(SecureRandom.ulidUnsafe);
+        return yield* runMergedCheck(gitFor("factory.checkMerged"), processes, {
+          checkout,
+          scratch: path.join(worktreesDir, "factory-checks", id),
+          baseRef,
+          headRef,
+          command,
+        });
       }),
       ensureBranch: Effect.fn("FactoryWorkflows.ensureBranch")(function* ({
         project,
@@ -151,4 +180,4 @@ export const layer = Layer.effect(
       }),
     });
   }),
-).pipe(Layer.provide(Layer.merge(FactoryTasks.layer, GitVcsDriver.layer)));
+).pipe(Layer.provide(Layer.mergeAll(FactoryTasks.layer, GitVcsDriver.layer, ProcessRunner.layer)));
