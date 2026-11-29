@@ -3358,7 +3358,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3370,7 +3373,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -5759,6 +5765,7 @@
   "f2b7b96860f17f47": "Im Review",
   "2241fcd0f9be20b3": "Erledigt",
   "3fa325970c03989f": "Verworfen",
+  "0d2037431d3ec967": "Erledigt",
   "81c4e7e5e3858a12": "Factory",
   "ddd2ad83edd89ed7": "einem anderen Rechner",
   "62aaa59afc4ec2bb": "Dieser Client erreicht {label} nicht.",

@@ -3357,7 +3357,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "en el ordenador que abrió esta página"]
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3369,7 +3372,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quien lo ejecute obtiene este acceso"]
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -5757,6 +5763,7 @@
   "f2b7b96860f17f47": "En revisión",
   "2241fcd0f9be20b3": "Hecha",
   "3fa325970c03989f": "Descartada",
+  "0d2037431d3ec967": "Hechas",
   "81c4e7e5e3858a12": "Factory",
   "ddd2ad83edd89ed7": "otra máquina",
   "62aaa59afc4ec2bb": "Este cliente no puede llegar a {label}.",

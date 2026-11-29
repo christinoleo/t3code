@@ -33,7 +33,7 @@ const agent = (threadId: string) => ({ kind: "agent", threadId }) as const;
 const FACTORY = { kind: "factory", runId: "run-1" } as const;
 
 describe("FactorySources", () => {
-  it.effect("groups an epic's work at the thread that filed it, with each task's workers", () =>
+  it.effect("groups all the work a thread filed at it, with each task's workers and pull request", () =>
     Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;
       const store = yield* WorkflowStore.WorkflowStore;
@@ -74,7 +74,16 @@ describe("FactorySources", () => {
       yield* store.stepStarted(runId, "build/1", "agent");
       yield* store.stepThread(runId, "build/1", "thread-build", null, "turn-1");
       yield* store.stepEnded(runId, "build/1", "completed", null);
+      yield* store.stepResult(runId, "build/1", {
+        outcome: "pull-request",
+        url: "https://github.com/acme/app/pull/9",
+        decisions: [],
+      });
       yield* store.stepStarted(runId, "review/1", "agent");
+      yield* store.stepEnded(runId, "review/1", "completed", null);
+      yield* store.stepResult(runId, "review/1", { outcome: "approved" });
+      yield* store.stepStarted(runId, "review/2", "agent");
+      yield* store.stepThread(runId, "review/2", "thread-review", "env-linked", "turn-3");
       yield* store.stepThread(runId, "review/1", "thread-review", "env-linked", "turn-2");
       yield* store.stepStarted(runId, "settings", "step");
 
@@ -83,23 +92,50 @@ describe("FactorySources", () => {
           threadId: "thread-lead",
           environmentId: HERE,
           tasks: [
+            {
+              key: "T3-1",
+              title: "Shipped last week",
+              state: "dropped",
+              url: earlier.url,
+              workers: [],
+            },
             { key: "T3-2", title: "Epic", state: "ready", url: epic.url, workers: [] },
             {
               key: "T3-3",
               title: "Split part",
               state: "ready",
               url: split.url,
+              pullRequest: "https://github.com/acme/app/pull/9",
               workers: [
                 { threadId: "thread-build", environmentId: HERE, step: "build/1", running: false },
                 {
                   threadId: "thread-review",
                   environmentId: "env-linked",
                   step: "review/1",
+                  running: false,
+                },
+                {
+                  threadId: "thread-review",
+                  environmentId: "env-linked",
+                  step: "review/2",
                   running: true,
                 },
               ],
             },
             { key: "T3-4", title: "Done part", state: "dropped", url: done.url, workers: [] },
+          ],
+        },
+        {
+          threadId: "thread-idle",
+          environmentId: HERE,
+          tasks: [
+            {
+              key: "T3-5",
+              title: "Finished alone",
+              state: "dropped",
+              url: finished.url,
+              workers: [],
+            },
           ],
         },
         {
@@ -120,6 +156,13 @@ describe("FactorySources", () => {
       yield* tasks.transition(split.id, "dropped", FACTORY);
       yield* tasks.transition(epic.id, "dropped", FACTORY);
       yield* tasks.transition(linked.id, "dropped", FACTORY);
+      yield* TestClock.adjust("6 days");
+      expect((yield* sources.read).map((source) => source.threadId)).toEqual([
+        "thread-lead",
+        "thread-idle",
+        "thread-lead",
+      ]);
+      yield* TestClock.adjust("2 days");
       expect(yield* sources.read).toEqual([]);
     }).pipe(Effect.provide(layer)),
   );

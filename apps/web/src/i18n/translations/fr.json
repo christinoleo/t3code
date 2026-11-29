@@ -3357,7 +3357,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3369,7 +3372,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -5758,6 +5764,7 @@
   "f2b7b96860f17f47": "En revue",
   "2241fcd0f9be20b3": "Terminée",
   "3fa325970c03989f": "Abandonnée",
+  "0d2037431d3ec967": "Terminées",
   "81c4e7e5e3858a12": "Factory",
   "ddd2ad83edd89ed7": "une autre machine",
   "62aaa59afc4ec2bb": "Ce client ne peut pas joindre {label}.",

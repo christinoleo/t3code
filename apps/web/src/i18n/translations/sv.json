@@ -3357,7 +3357,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3369,7 +3372,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -5758,6 +5764,7 @@
   "f2b7b96860f17f47": "Granskas",
   "2241fcd0f9be20b3": "Klar",
   "3fa325970c03989f": "Släppt",
+  "0d2037431d3ec967": "Klar",
   "81c4e7e5e3858a12": "Factory",
   "ddd2ad83edd89ed7": "en annan dator",
   "62aaa59afc4ec2bb": "Den här klienten når inte {label}.",

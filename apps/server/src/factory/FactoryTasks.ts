@@ -208,9 +208,9 @@ export class FactoryTasks extends Context.Service<
     >;
     readonly relations: (id: TaskId) => Effect.Effect<TaskRelations, TaskError>;
     /**
-     * Every agent thread with open work it filed, and that work's tasks oldest first: each tree
-     * with an open task in it, its closed tasks included. A task counts as filed by the topmost agent above it, so an epic's children group at
-     * the thread that filed the epic. Last, under a null thread, the open tasks past Ready that
+     * Every agent thread with work it filed open or closed in the last week, and all the work it
+     * filed, oldest first. A task counts as filed by the topmost agent above it, so an epic's
+     * children group at the thread that filed the epic. Last, under a null thread, the open tasks past Ready that
      * no agent filed.
      */
     readonly bySource: Effect.Effect<
@@ -287,8 +287,11 @@ const decodeChainRow = Schema.decodeUnknownSync(
     parent_id: Schema.NullOr(TaskId),
     state: TaskState,
     author_json: ActorJson,
+    closed_at: Schema.NullOr(Schema.String),
   }),
 );
+/** How long a thread whose filed work all closed keeps showing it. */
+const SOURCE_KEPT_DAYS = 7;
 const encodeExternal = Schema.encodeSync(Schema.fromJsonString(ExternalIssue));
 const NEVER_MIRRORED = -1;
 
@@ -590,64 +593,52 @@ const make = Effect.gen(function* () {
   };
 
   const bySource: FactoryTasks["Service"]["bySource"] = Effect.gen(function* () {
-    const chains = yield* sql`
-      WITH RECURSIVE up(id) AS (
-        SELECT id FROM factory_tasks WHERE state IN ${sql.in(OPEN_STATES)}
-        UNION SELECT t.parent_id FROM factory_tasks t JOIN up ON t.id = up.id
-        WHERE t.parent_id IS NOT NULL
-      )
-      SELECT id, parent_id, state, author_json FROM factory_tasks WHERE id IN (SELECT id FROM up)
-    `.pipe(failed("bySource"));
+    const since = DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, { days: SOURCE_KEPT_DAYS }),
+    );
+    const chains = (yield* sql`
+      SELECT id, parent_id, state, author_json, closed_at FROM factory_tasks
+    `.pipe(failed("bySource"))).map((row) => decodeChainRow(row));
     const links = new Map(
-      chains
-        .map((row) => decodeChainRow(row))
-        .map((row) => [
-          row.id,
-          { parent: row.parent_id, author: row.author_json, state: row.state },
-        ]),
+      chains.map((row) => [
+        row.id,
+        { parent: row.parent_id, author: row.author_json, state: row.state },
+      ]),
     );
-    const rootOf = (id: number): number => {
-      const parent = links.get(id)?.parent ?? null;
-      return parent === null ? id : rootOf(parent);
-    };
-    const openIds = [...links].filter(([, row]) => isOpen(row.state)).map(([id]) => id);
-    const open = openIds.flatMap((id) => {
-      const source = sourceOf(links, id);
-      return source === null ? [] : [{ source, root: rootOf(id) }];
-    });
-    const unfiledIds = openIds.filter(
-      (id) => sourceOf(links, id) === null && links.get(id)?.state !== "ready",
+    const sourced = chains.map((row) => ({ row, source: sourceOf(links, row.id) }));
+    const kept = new Set(
+      sourced.flatMap(({ row, source }) =>
+        source !== null && (isOpen(row.state) || (row.closed_at ?? "") >= since)
+          ? [sourceKey(source)]
+          : [],
+      ),
     );
-    const unfiled =
-      unfiledIds.length === 0
-        ? []
-        : (yield* sql`${selectTasks} WHERE t.id IN ${sql.in(unfiledIds)} ORDER BY t.id`.pipe(
-            failed("bySource"),
-          )).map(toTask);
-    const unfiledGroup =
-      unfiled.length === 0 ? [] : [{ threadId: null, environmentId: undefined, tasks: unfiled }];
-    if (open.length === 0) return unfiledGroup;
-    const sources = new Set(open.map((task) => sourceKey(task.source)));
-    const roots = new Set(open.map((task) => task.root));
-    const rows = yield* sql`
-      WITH RECURSIVE down(id) AS (
-        SELECT id FROM factory_tasks WHERE id IN ${sql.in([...roots])}
-        UNION SELECT c.id FROM factory_tasks c JOIN down ON c.parent_id = down.id
-      )
-      ${selectTasks} WHERE t.id IN (SELECT id FROM down) ORDER BY t.id
-    `.pipe(failed("bySource"));
-    const found = rows.map(toTask);
-    const all = new Map(found.map((task) => [task.id as number, task]));
+    const filedIds = sourced.flatMap(({ row, source }) =>
+      source !== null && kept.has(sourceKey(source)) ? [row.id] : [],
+    );
+    const unfiledIds = sourced.flatMap(({ row, source }) =>
+      source === null && isOpen(row.state) && row.state !== "ready" ? [row.id] : [],
+    );
+    const ids = [...filedIds, ...unfiledIds];
+    if (ids.length === 0) return [];
+    const found = (yield* sql`${selectTasks} WHERE t.id IN ${sql.in(ids)} ORDER BY t.id`.pipe(
+      failed("bySource"),
+    )).map(toTask);
     const groups = new Map<string, Source & { tasks: Array<Task> }>();
+    const unfiled: Array<Task> = [];
     for (const task of found) {
-      const source = sourceOf(all, task.id);
-      if (source === null) continue;
+      const source = sourceOf(links, task.id);
+      if (source === null) {
+        unfiled.push(task);
+        continue;
+      }
       const key = sourceKey(source);
-      if (!sources.has(key)) continue;
       const group = groups.get(key) ?? { ...source, tasks: [] };
       group.tasks.push(task);
       groups.set(key, group);
     }
+    const unfiledGroup =
+      unfiled.length === 0 ? [] : [{ threadId: null, environmentId: undefined, tasks: unfiled }];
     return [...groups.values(), ...unfiledGroup];
   });
 
