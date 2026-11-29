@@ -64,8 +64,11 @@ export interface FactoryDeps {
   readonly machines: Effect.Effect<ReadonlyArray<Machine>, ProjectOperationError>;
   /** True once a linked worker the engine could not stop is stopped or gone. */
   readonly stopOrphan: (thread: AgentThread) => Effect.Effect<boolean>;
-  /** Never fails: a thread left open is no reason to hold back a task that is done. */
-  readonly settle: (thread: AgentThread) => Effect.Effect<void>;
+  /**
+   * True once the thread is settled. False while its work still runs, so the tick tries again;
+   * never fails, since a thread left open is no reason to hold back a task that is done.
+   */
+  readonly settle: (thread: AgentThread) => Effect.Effect<boolean>;
   readonly baseTouchedSinceFork: (pullRequest: {
     readonly checkout: string;
     readonly base: string;
@@ -183,6 +186,16 @@ const OrphanThread = Schema.Struct({ threadId: Schema.String, environment: Schem
 const ORPHANS = "factory/orphan/";
 const orphan = (thread: typeof OrphanThread.Type) =>
   store.entry(`${ORPHANS}${thread.environment}/${thread.threadId}`, OrphanThread);
+// A worker that leaves a background command running when it reports cannot be settled until it ends.
+const UnsettledThread = Schema.Struct({
+  threadId: Schema.String,
+  environment: Schema.optional(Schema.String),
+  since: Schema.Number,
+});
+const UNSETTLED = "factory/unsettled/";
+const SETTLE_GIVES_UP_AFTER = Duration.days(1);
+const unsettled = (thread: AgentThread) =>
+  store.entry(`${UNSETTLED}${thread.environment ?? HERE}/${thread.threadId}`, UnsettledThread);
 
 const taskWorkflow = (deps: FactoryDeps) =>
   workflow(
@@ -244,14 +257,27 @@ const taskWorkflow = (deps: FactoryDeps) =>
       const ours = (found: Task) =>
         found.generation === payload.generation && found.state !== "dropped";
       const threads: Array<AgentThread> = [];
-      let settled = false;
+      let settledUpTo = 0;
+      let settles = 0;
       const settleThreads = Effect.suspend(() => {
-        if (settled) return Effect.void;
-        settled = true;
+        const batch = threads.slice(settledUpTo);
+        settledUpTo = threads.length;
+        if (batch.length === 0) return Effect.void;
         return step(
-          "settle",
+          `settle/${++settles}`,
           { returns: Schema.Void },
-          Effect.forEach(threads, deps.settle, { discard: true }),
+          Effect.forEach(
+            batch,
+            (thread) =>
+              Effect.flatMap(deps.settle(thread), (done) =>
+                done
+                  ? Effect.void
+                  : Effect.flatMap(Clock.currentTimeMillis, (since) =>
+                      unsettled(thread).set({ ...thread, since }),
+                    ),
+              ),
+            { discard: true },
+          ),
         );
       });
       const superseded = () =>
@@ -358,6 +384,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
         return given;
       });
       const needsYou = Effect.fnUntraced(function* (reason: string, pullRequest?: string) {
+        yield* settleThreads;
         const said = (yield* raise(reason, RETRY, pullRequest))?.reason?.trim() ?? "";
         settings = yield* step(
           `settings/${asked}`,
@@ -1152,6 +1179,23 @@ export const makeFactoryWorkflows = (deps: FactoryDeps) => {
             ({ value }) =>
               Effect.flatMap(deps.stopOrphan(value), (stopped) =>
                 stopped ? orphan(value).delete : Effect.void,
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }),
+      );
+      yield* step(
+        "unsettled",
+        { returns: Schema.Void },
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          yield* Effect.forEach(
+            yield* store.entries(UNSETTLED, UnsettledThread),
+            ({ value }) =>
+              Effect.flatMap(deps.settle(value), (done) =>
+                done || now - value.since > Duration.toMillis(SETTLE_GIVES_UP_AFTER)
+                  ? unsettled(value).delete
+                  : Effect.void,
               ),
             { concurrency: "unbounded", discard: true },
           );

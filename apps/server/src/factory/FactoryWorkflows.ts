@@ -2,6 +2,7 @@ import * as NodeOS from "node:os";
 
 import { CommandId, factoryProjectSettingsOf, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,7 +25,6 @@ import { sourceCheckoutConfig } from "../sourceUpdate/sourceCheckout.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { BuiltInWorkflows } from "../workflows/builtIn.ts";
-import type { AgentThread } from "../workflows/workflowAgent.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 import { machines, settleLinked, stopOrphan } from "./FactoryPlacement.ts";
 import { enabledProjects } from "./FactorySettings.ts";
@@ -69,13 +69,12 @@ export const layer = Layer.effect(
       | PeerLinks.PeerLinks
       | PeerMcpClient.PeerMcpClient
     >();
-    const quietly = <A, E, R>(thread: AgentThread, effect: Effect.Effect<A, E, R>) =>
+    // A refusal is expected while the thread's work runs; the tick tries again a minute later.
+    const settled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
-        Effect.asVoid,
+        Effect.as(true),
         Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("factory could not settle a worker thread", { thread, cause }),
+          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false),
         ),
       );
     return makeFactoryWorkflows({
@@ -105,16 +104,17 @@ export const layer = Layer.effect(
       stopOrphan: (thread) => Effect.provide(stopOrphan(thread), services),
       settle: (thread) =>
         thread.environment === undefined
-          ? quietly(
-              thread,
-              threads.settleThread({
-                threadId: ThreadId.make(thread.threadId),
-                // One settle per thread, however often the step is retried.
-                commandId: CommandId.make(`factory:settle:${thread.threadId}`),
-                byOwnAgent: false,
-              }),
+          ? settled(
+              Effect.flatMap(Clock.currentTimeMillis, (at) =>
+                threads.settleThread({
+                  threadId: ThreadId.make(thread.threadId),
+                  // A refused command keeps its receipt, so a retry under the same id is refused again.
+                  commandId: CommandId.make(`factory:settle:${thread.threadId}:${at}`),
+                  byOwnAgent: false,
+                }),
+              ),
             )
-          : quietly(thread, Effect.provide(settleLinked(thread), services)),
+          : settled(Effect.provide(settleLinked(thread), services)),
       baseTouchedSinceFork: Effect.fn("FactoryWorkflows.baseTouchedSinceFork")(function* ({
         checkout,
         base,
