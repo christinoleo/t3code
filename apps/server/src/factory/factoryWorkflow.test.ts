@@ -507,14 +507,14 @@ const statesOf = (entries: ReadonlyArray<FactoryTasks.TaskEntry>) =>
 const GAVE_UP = { outcome: "gave-up", why: "Stuck.", tryNext: "Read the logs.", decisions: [] };
 
 it.effect(
-  "infra failures are free up to five in a row, give-ups and stalls spend the build's two, and each cap asks Leo",
+  "infra failures are free up to five in a row, give-ups spend the build's two, and each cap asks Leo",
   () =>
     Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;
       const settings = yield* Ref.make(
         decodeSettings({
           factory: {
-            projects: { alpha: { enabled: true, budgets: { ...PATIENT, buildTimeoutMinutes: 1 } } },
+            projects: { alpha: { enabled: true, budgets: PATIENT } },
           },
         }),
       );
@@ -525,8 +525,7 @@ it.effect(
       const started: Array<Started> = [];
       const agents = scripted((step) => {
         const nth = attemptOf(step);
-        if (nth === 1) return GAVE_UP;
-        if (nth === 7) return "never";
+        if (nth === 1 || nth === 7) return GAVE_UP;
         return nth <= 13 ? "unstartable" : GAVE_UP;
       }, started);
       const settled: Array<AgentThread> = [];
@@ -564,7 +563,7 @@ it.effect(
       const reasons = entries.flatMap((entry) =>
         entry.type === "state" && entry.to === "needs-you" ? [entry.reason] : [],
       );
-      expect(reasons[0]).toMatch(/^The build failed 2 times: .*not done after 1m/);
+      expect(reasons[0]).toMatch(/^The build failed 2 times: .*Stuck\./);
       expect(reasons[1]).toMatch(/^The build could not run 6 times in a row: /);
       expect(promptOf(started, "build/2")).toContain(
         "Last attempt: Stuck. Try next: Read the logs.",
@@ -1212,7 +1211,13 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;
-      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const settings = yield* Ref.make(
+        decodeSettings({
+          factory: {
+            projects: { alpha: { enabled: true, budgets: { ...PATIENT, buildTimeoutMinutes: 1 } } },
+          },
+        }),
+      );
       const alpha = ProjectId.make("alpha");
       const epic = yield* tasks.create(
         { scope: alpha, title: "Epic", body: "", labels: [TASK_LABEL.integration] },
@@ -1237,16 +1242,26 @@ it.effect(
         result: (turn) => {
           const input = started.find((found) => found.key === turn.turnId)!;
           const key = keyOf(input);
-          return Effect.succeed({
-            ending: "completed" as const,
-            detail: "",
-            reply: "",
-            output: input.prompt.includes("maestro-reviewer")
-              ? { outcome: "approve", decisions: [decided(`${key} reviewed`)] }
-              : { outcome: "pull-request", url: urlOf(key), decisions: [decided(`${key} built`)] },
-          });
+          const reviewing = input.prompt.includes("maestro-reviewer");
+          return Effect.as(
+            !reviewing && key === FactoryTasks.displayKey(children[0]!)
+              ? Effect.sleep("5 minutes")
+              : Effect.void,
+            {
+              ending: "completed" as const,
+              detail: "",
+              reply: "",
+              output: reviewing
+                ? { outcome: "approve", decisions: [decided(`${key} reviewed`)] }
+                : {
+                    outcome: "pull-request",
+                    url: urlOf(key),
+                    decisions: [decided(`${key} built`)],
+                  },
+            },
+          );
         },
-        interrupt: () => Effect.succeed("ended" as const),
+        interrupt: () => Effect.succeed("stopped" as const),
       });
       const merged: Array<string> = [];
       const forge = WorkflowForge.of({
@@ -1355,6 +1370,11 @@ it.effect(
         expect(retroBody).toContain(`- ${FactoryTasks.displayKey(found)} build: succeeded, `);
       }
       expect(retroBody).toContain(`server ${VERSION.server}, skills ${VERSION.skills}`);
+      expect(retroBody).toMatch(
+        new RegExp(
+          `## Slow attempts[^#]*- ${FactoryTasks.displayKey(children[0]!)} build: \\d+ min, past 1, thread `,
+        ),
+      );
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 

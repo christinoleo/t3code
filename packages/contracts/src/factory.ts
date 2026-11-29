@@ -120,7 +120,9 @@ const budgetFields = {
   review: PositiveInt,
   fixRounds: PositiveInt,
   infraRetries: PositiveInt,
+  /** Not a stop: an attempt past it is listed as slow for the epic retro. */
   buildTimeoutMinutes: PositiveInt,
+  /** The slow line for reviews, and the limit on waiting for CI checks. */
   reviewTimeoutMinutes: PositiveInt,
 };
 const intakeFields = {

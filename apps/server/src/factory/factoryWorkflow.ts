@@ -1,5 +1,6 @@
 import {
   type Decision,
+  type FactoryBudgets,
   FactoryProjectSettings,
   ProjectId,
   type ServerSettingsError,
@@ -581,7 +582,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
                 baseRef: task.integration ? branch : base,
                 startFromOrigin: true,
               },
-              timeout: Duration.minutes(budgets.buildTimeoutMinutes),
             }),
             given,
             pullRequest,
@@ -619,7 +619,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
                 ...(reviewModel === undefined ? {} : { model: reviewModel }),
                 ...where(at),
                 workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
-                timeout: Duration.minutes(budgets.reviewTimeoutMinutes),
               }),
               given,
               pullRequest,
@@ -829,7 +828,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
             ...model,
             ...where(at),
             workspace: { type: "worktree", baseRef: base, startFromOrigin: true },
-            timeout: Duration.minutes(budgets.buildTimeoutMinutes),
           }),
           {},
         );
@@ -863,7 +861,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
             ...where(at),
             workspace: { type: "worktree", baseRef: base, startFromOrigin: true },
             ...(untrusted ? { interactionMode: "plan" as const, readOnly: true as const } : {}),
-            timeout: Duration.minutes(budgets.buildTimeoutMinutes),
           }),
           {},
         );
@@ -917,7 +914,7 @@ Filed by the triage of [${task.key}](${task.url}).`,
       const retro = yield* step(
         "retro",
         { returns: Schema.Struct({ id: TaskId, key: Schema.String, url: Schema.String }) },
-        Effect.flatMap(attemptsOf(deps.tasks, id), (attempts) =>
+        Effect.flatMap(attemptsOf(deps.tasks, id, budgets), (attempts) =>
           Effect.map(
             deps.tasks.create(
               {
@@ -998,24 +995,44 @@ const digestOf = Effect.fnUntraced(function* (
   ].join("\n\n");
 });
 
-const attemptsOf = Effect.fnUntraced(function* (tasks: FactoryTasks["Service"], epic: TaskId) {
+const attemptsOf = Effect.fnUntraced(function* (
+  tasks: FactoryTasks["Service"],
+  epic: TaskId,
+  budgets: FactoryBudgets,
+) {
   const { children } = yield* tasks.relations(epic);
   const lines: Array<string> = [];
+  const slow: Array<string> = [];
   for (const found of [...children, yield* tasks.get(epic)]) {
     for (const entry of yield* wholeTimeline(tasks, found.id)) {
       if (entry.type !== "attempt") continue;
+      const thread = entry.thread === null ? "" : `, thread ${entry.thread.threadId}`;
       lines.push(
         [
           `- ${displayKey(found)} ${entry.phase}: ${entry.outcome}`,
           entry.failure === null ? "" : ` (${entry.failure})`,
           `, ${entry.startedAt ?? "?"} to ${entry.at}`,
           `, server ${entry.version?.server ?? "?"}, skills ${entry.version?.skills ?? "?"}`,
-          entry.thread === null ? "" : `, thread ${entry.thread.threadId}`,
+          thread,
         ].join(""),
       );
+      if (entry.startedAt === undefined) continue;
+      const minutes = Math.round((Date.parse(entry.at) - Date.parse(entry.startedAt)) / 60_000);
+      const line =
+        entry.phase === "review" || entry.phase === "final-review"
+          ? budgets.reviewTimeoutMinutes
+          : budgets.buildTimeoutMinutes;
+      if (minutes > line) {
+        slow.push(`- ${displayKey(found)} ${entry.phase}: ${minutes} min, past ${line}${thread}`);
+      }
     }
   }
-  return ["## Attempts", lines.length === 0 ? "None." : lines.join("\n")].join("\n\n");
+  return [
+    "## Attempts",
+    lines.length === 0 ? "None." : lines.join("\n"),
+    "## Slow attempts",
+    slow.length === 0 ? "None." : slow.join("\n"),
+  ].join("\n\n");
 });
 
 const everyTask = Effect.fnUntraced(function* (
