@@ -834,6 +834,45 @@ describe("IssueService with a standalone tracker", () => {
     }),
   );
 
+  it.effect("routes a bare key to the git host and a T3- key to T3 tasks", () =>
+    Effect.gen(function* () {
+      const T3 = IssueTrackerKind.make("t3");
+      const linearShaped = fakeStandaloneTracker();
+      const tasks: StandaloneIssueTrackerApi = {
+        ...linearShaped,
+        kind: T3,
+        standalone: { ...linearShaped.standalone, tracker: T3, host: "t3" },
+      };
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" }), project({ id: "notes" })],
+        trackers: [fakeTracker(), tasks],
+        bindings: {
+          web: { tracker: T3, scope: "web" },
+          notes: { tracker: T3, scope: "notes" },
+        },
+      });
+      const web = "web" as ProjectId;
+      expect(yield* service.projectScope(web, { key: "14" })).toEqual({
+        projectId: "web",
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "acme/web",
+        key: "14",
+      });
+      expect(yield* service.projectScope(web, { key: "T3-3" })).toEqual({
+        projectId: "web",
+        tracker: T3,
+        host: "t3",
+        scope: "web",
+        key: "3",
+      });
+      expect(yield* service.projectScope("notes" as ProjectId, { key: "3" })).toMatchObject({
+        tracker: T3,
+        key: "3",
+      });
+    }),
+  );
+
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
     Effect.gen(function* () {
       const listed: string[] = [];

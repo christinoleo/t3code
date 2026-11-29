@@ -121,7 +121,7 @@ const make = Effect.gen(function* () {
     const scope = yield* requireProjectScope(input.projectId, { key: input.key });
     return {
       ...scope,
-      key: input.key,
+      key: scope.key ?? input.key,
       url: null,
       writable: true,
     } satisfies ResolvedTarget;

@@ -213,12 +213,16 @@ export class IssueService extends Context.Service<
     readonly react: (input: IssueReactionInput) => Effect.Effect<void, IssueError>;
     /**
      * The tracker and container a project's own issues live in: the bound `scope` when named, else
-     * the one `key`'s prefix names, else the project's default.
+     * the one `key`'s prefix names, else for a bare key the git host's, else the project's default.
+     * With a `key`, also the key as that tracker names it (`T3-14` is task `14`).
      */
     readonly projectScope: (
       projectId: ProjectId,
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
-    ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
+    ) => Effect.Effect<
+      IssueScopeRef & { readonly host: string; readonly key?: string },
+      IssueError
+    >;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
      * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
@@ -867,10 +871,20 @@ const make = Effect.gen(function* () {
       return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
     }
     const named = select?.scope?.trim().toLowerCase();
-    const prefix = select?.key?.toLowerCase();
+    const key = select?.key?.trim();
+    const prefix = key?.toLowerCase();
+    // T3 tasks are numbered like git host issues and told apart by their `T3-` display prefix.
+    const byKind =
+      prefix === undefined
+        ? undefined
+        : supported.find((candidate) => prefix.startsWith(`${candidate.tracker.toLowerCase()}-`));
     const own =
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
+          byKind ??
+          (prefix === undefined
+            ? undefined
+            : supported.find((candidate) => !isStandaloneIssueTracker(candidate.api))) ??
           supported[0])
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined) {
@@ -880,7 +894,9 @@ const make = Effect.gen(function* () {
         detail: `This project does not track ${select?.scope?.trim()}. Use one of: ${[...new Set(supported.map((candidate) => candidate.scope))].join(", ")}.`,
       });
     }
-    return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
+    const ref = { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
+    if (key === undefined) return ref;
+    return { ...ref, key: own === byKind ? key.slice(own.tracker.length + 1) : key };
   });
 
   /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it. */
