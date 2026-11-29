@@ -356,16 +356,13 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
         return given;
       });
-      const rereadSettings = Effect.fnUntraced(function* () {
+      const needsYou = Effect.fnUntraced(function* (reason: string, pullRequest?: string) {
+        const said = (yield* raise(reason, RETRY, pullRequest))?.reason?.trim() ?? "";
         settings = yield* step(
           `settings/${asked}`,
           { returns: FactoryProjectSettings },
           deps.projectSettings(ProjectId.make(task.scope)),
         );
-      });
-      const needsYou = Effect.fnUntraced(function* (reason: string, pullRequest?: string) {
-        const said = (yield* raise(reason, RETRY, pullRequest))?.reason?.trim() ?? "";
-        yield* rereadSettings();
         return said === "" ? {} : { "Leo's answer": said };
       });
 

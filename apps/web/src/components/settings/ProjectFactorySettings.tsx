@@ -240,7 +240,7 @@ function CheckoutFactory({
           noModel ? (
             <span className="text-destructive-foreground">
               {gt(
-                "This project has no default model, so the factory can't start agents. Pick a builder model, or set the project's default model.",
+                "The factory can't start agents with an automatic model. Pick a builder model, or choose this project's model under New threads.",
               )}
             </span>
           ) : (
