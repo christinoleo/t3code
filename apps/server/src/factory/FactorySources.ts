@@ -53,7 +53,7 @@ const make = Effect.gen(function* () {
             ORDER BY s.started_at, s.name
           `.pipe(Effect.mapError((cause) => new TaskStoreError({ operation: "sources", cause })));
     return groups.map((group) => ({
-      threadId: ThreadId.make(group.threadId),
+      threadId: group.threadId === null ? null : ThreadId.make(group.threadId),
       environmentId:
         group.environmentId === undefined ? here : EnvironmentId.make(group.environmentId),
       tasks: group.tasks.map((task) => {

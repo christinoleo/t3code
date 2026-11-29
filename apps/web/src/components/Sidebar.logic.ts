@@ -1453,7 +1453,7 @@ export function resolveThreadStatusPill(input: {
 
   if (thread.factory === "needs-you") {
     return {
-      label: msg("Factory"),
+      label: msg("Needs you", { $context: "factory task state" }),
       colorClass: "text-amber-600 dark:text-amber-300/90",
       dotClass: "bg-amber-500 dark:bg-amber-300/90",
       pulse: false,

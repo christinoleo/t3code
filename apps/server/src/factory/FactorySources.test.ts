@@ -124,6 +124,55 @@ describe("FactorySources", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("lists work no thread filed under no thread once it is past Ready", () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sources = yield* FactorySources.FactorySources;
+      const tracker = { kind: "tracker", url: "https://github.com/acme/app/issues/7" } as const;
+      const file = (title: string) => tasks.create({ scope: "alpha", title, body: "" }, tracker);
+      yield* file("Waiting in the queue");
+      const building = yield* file("Picked up by intake");
+      yield* tasks.transition(building.id, "building", FACTORY);
+      const stuck = yield* file("Asked Leo");
+      yield* tasks.transition(stuck.id, "needs-you", FACTORY);
+      const shipped = yield* file("Shipped");
+      yield* tasks.transition(shipped.id, "building", FACTORY);
+      yield* tasks.transition(shipped.id, "done", FACTORY);
+
+      const runId = "run-intake";
+      yield* store.runStarted({
+        runId,
+        workflow: TASK_WORKFLOW,
+        version: 1,
+        engineTag: `${TASK_WORKFLOW}@1`,
+        idempotencyKey: taskRunKey({ task: building.id, generation: building.generation }),
+        input: {},
+      });
+      yield* store.stepStarted(runId, "build/1", "agent");
+      yield* store.stepThread(runId, "build/1", "thread-build", null, "turn-1");
+
+      expect(yield* sources.read).toEqual([
+        {
+          threadId: null,
+          environmentId: HERE,
+          tasks: [
+            {
+              key: "T3-2",
+              title: "Picked up by intake",
+              state: "building",
+              url: building.url,
+              workers: [
+                { threadId: "thread-build", environmentId: HERE, step: "build/1", running: true },
+              ],
+            },
+            { key: "T3-3", title: "Asked Leo", state: "needs-you", url: stuck.url, workers: [] },
+          ],
+        },
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("a poll that cannot decode a row skips it and keeps every subscriber's stream", () =>
     Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;

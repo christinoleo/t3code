@@ -210,11 +210,12 @@ export class FactoryTasks extends Context.Service<
     /**
      * Every agent thread with open work it filed, and that work's tasks oldest first: each tree
      * with an open task in it, its closed tasks included. A task counts as filed by the topmost agent above it, so an epic's children group at
-     * the thread that filed the epic.
+     * the thread that filed the epic. Last, under a null thread, the open tasks past Ready that
+     * no agent filed.
      */
     readonly bySource: Effect.Effect<
       ReadonlyArray<{
-        readonly threadId: string;
+        readonly threadId: string | null;
         /** Unset is this machine. */
         readonly environmentId: string | undefined;
         readonly tasks: ReadonlyArray<Task>;
@@ -609,13 +610,23 @@ const make = Effect.gen(function* () {
       const parent = links.get(id)?.parent ?? null;
       return parent === null ? id : rootOf(parent);
     };
-    const open = [...links]
-      .filter(([, row]) => isOpen(row.state))
-      .flatMap(([id]) => {
-        const source = sourceOf(links, id);
-        return source === null ? [] : [{ source, root: rootOf(id) }];
-      });
-    if (open.length === 0) return [];
+    const openIds = [...links].filter(([, row]) => isOpen(row.state)).map(([id]) => id);
+    const open = openIds.flatMap((id) => {
+      const source = sourceOf(links, id);
+      return source === null ? [] : [{ source, root: rootOf(id) }];
+    });
+    const unfiledIds = openIds.filter(
+      (id) => sourceOf(links, id) === null && links.get(id)?.state !== "ready",
+    );
+    const unfiled =
+      unfiledIds.length === 0
+        ? []
+        : (yield* sql`${selectTasks} WHERE t.id IN ${sql.in(unfiledIds)} ORDER BY t.id`.pipe(
+            failed("bySource"),
+          )).map(toTask);
+    const unfiledGroup =
+      unfiled.length === 0 ? [] : [{ threadId: null, environmentId: undefined, tasks: unfiled }];
+    if (open.length === 0) return unfiledGroup;
     const sources = new Set(open.map((task) => sourceKey(task.source)));
     const roots = new Set(open.map((task) => task.root));
     const rows = yield* sql`
@@ -637,7 +648,7 @@ const make = Effect.gen(function* () {
       group.tasks.push(task);
       groups.set(key, group);
     }
-    return [...groups.values()];
+    return [...groups.values(), ...unfiledGroup];
   });
 
   const create: FactoryTasks["Service"]["create"] = Effect.fn("FactoryTasks.create")(

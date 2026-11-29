@@ -87,9 +87,10 @@ export type FactorySourceTask = typeof FactorySourceTask.Type;
 /**
  * The factory work an agent thread filed, while any of it is open: an epic's children count as
  * filed by whoever filed the epic. Closed tasks are listed beside their open siblings.
+ * A null `threadId` holds the work no thread filed, past Ready, and none of it closed.
  */
 export const FactorySourceThread = Schema.Struct({
-  threadId: ThreadId,
+  threadId: Schema.NullOr(ThreadId),
   /** The filing thread's machine, which may differ from the factory's. */
   environmentId: EnvironmentId,
   tasks: Schema.Array(FactorySourceTask),
@@ -99,10 +100,24 @@ export type FactorySourceThread = typeof FactorySourceThread.Type;
 export const FactorySources = Schema.Array(FactorySourceThread);
 export type FactorySources = typeof FactorySources.Type;
 
+export type FactoryThreadState = "open" | "needs-you";
+
+export const unfiledFactoryWorkers = (sources: FactorySources) =>
+  sources
+    .filter((source) => source.threadId === null)
+    .flatMap((source) =>
+      source.tasks.flatMap((task) => {
+        const worker = task.workers.at(-1);
+        if (worker === undefined) return [];
+        const state: FactoryThreadState = task.state === "needs-you" ? "needs-you" : "open";
+        return [{ worker, state }];
+      }),
+    );
+
 /** What a thread's row shows of the factory work it filed; null when none of it is open. */
 export const factoryThreadState = (
   source: FactorySourceThread | undefined,
-): "open" | "needs-you" | null => {
+): FactoryThreadState | null => {
   if (source === undefined) return null;
   return source.tasks.some((task) => task.state === "needs-you") ? "needs-you" : "open";
 };

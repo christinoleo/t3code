@@ -100,8 +100,7 @@ review_model_args() {
 log() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 
 # `<issue> <status>` per worker thread of a project, newest first, with every live status shown as
-# `live`. The `mw-<n> ` title prefix is also how the web sidebar files them under Workers
-# (sidebar/sidebarWorkers.ts).
+# `live`.
 worker_threads() {
   "${t3[@]}" thread list --project "$1" --json | jq -r --argjson live "$live_statuses" '.[]
     | select(.title | test("^mw-[0-9]+ "))
