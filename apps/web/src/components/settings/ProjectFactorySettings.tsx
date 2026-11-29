@@ -12,6 +12,7 @@ import {
   TASK_TRACKER_KIND,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { msg, useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 
@@ -126,8 +127,18 @@ function CheckoutFactory({
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const factory = factoryProjectSettingsOf(settings, projectId);
 
+  const defaultModel = resolveProjectSettings(settings, projectId).settings.defaultModelSelection;
+  const noModel = factory.builder === null && defaultModel === null;
+
   const save = async (patch: Omit<FactoryProjectSettingsPatch, "enabledAt">) => {
-    const next = factorySettingsPatch(factory, projectId, patch, new Date().toISOString());
+    const next = factorySettingsPatch(
+      factory,
+      projectId,
+      patch,
+      new Date().toISOString(),
+      defaultModel,
+    );
+    if (next === null) return;
     if (next.turnsOn) {
       const bound = await bind({
         environmentId,
@@ -217,6 +228,7 @@ function CheckoutFactory({
         control={
           <Switch
             checked={factory.enabled}
+            disabled={!factory.enabled && noModel}
             onCheckedChange={(checked) => void save({ enabled: Boolean(checked) })}
             aria-label={gt("Factory")}
           />
@@ -224,7 +236,17 @@ function CheckoutFactory({
       />
       <SettingsRow
         title={gt("Builder model")}
-        description={gt("Builds each task. Unset uses the project's default model.")}
+        description={
+          noModel ? (
+            <span className="text-destructive-foreground">
+              {gt(
+                "The factory can't start agents with an automatic model. Pick a builder model, or choose this project's model under New threads.",
+              )}
+            </span>
+          ) : (
+            gt("Builds each task. Unset uses the project's default model.")
+          )
+        }
         control={
           <div className="flex flex-wrap items-center justify-end gap-2">
             {shown !== null ? (
@@ -244,7 +266,7 @@ function CheckoutFactory({
                 }
               />
             ) : null}
-            {factory.builder !== null ? (
+            {factory.builder !== null && (defaultModel !== null || !factory.enabled) ? (
               <Button size="xs" variant="outline" onClick={() => void save({ builder: null })}>
                 {gt("Use default")}
               </Button>

@@ -3,6 +3,7 @@ import {
   type IssueTrackerBindProjectInput,
   type OrchestrationProjectShell,
   ProjectId,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,17 +16,20 @@ import * as ServerSettings from "../serverSettings.ts";
 import { configure } from "./FactorySettings.ts";
 
 const ALPHA = ProjectId.make("alpha");
+const NO_DEFAULT = ProjectId.make("no-default");
+const MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" };
 const binds: Array<IssueTrackerBindProjectInput> = [];
+const SHELLS: Record<string, OrchestrationProjectShell> = {
+  [ALPHA]: { id: ALPHA, title: "Alpha" } as OrchestrationProjectShell,
+  [NO_DEFAULT]: { id: NO_DEFAULT, title: "No default" } as OrchestrationProjectShell,
+};
 
 const layer = Layer.mergeAll(
-  ServerSettings.ServerSettingsService.layerTest(),
+  ServerSettings.ServerSettingsService.layerTest({
+    projectSettingsOverrides: { [ALPHA]: { defaultModelSelection: MODEL } },
+  }),
   Layer.mock(ProjectService.ProjectService)({
-    getShell: (projectId) =>
-      Effect.succeed(
-        projectId === ALPHA
-          ? Option.some({ id: ALPHA, title: "Alpha" } as OrchestrationProjectShell)
-          : Option.none(),
-      ),
+    getShell: (projectId) => Effect.succeed(Option.fromNullishOr(SHELLS[projectId])),
   }),
   Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({
     bindProject: (input) => Effect.sync(() => void binds.push(input)),
@@ -63,5 +67,25 @@ it.effect("turning the factory on binds its queue, turns on Workflows and stamps
     expect(
       yield* Effect.flip(configure(ProjectId.make("nowhere"), { enabled: true })),
     ).toMatchObject({ code: "invalid_request" });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("the factory refuses to be on with no builder and no default model to start", () =>
+  Effect.gen(function* () {
+    const refused = yield* Effect.flip(configure(NO_DEFAULT, { enabled: true }));
+    expect(refused).toMatchObject({ code: "invalid_request" });
+    expect(binds.filter((bind) => bind.projectId === NO_DEFAULT)).toEqual([]);
+
+    expect(yield* configure(NO_DEFAULT, { enabled: true, builder: MODEL })).toMatchObject({
+      enabled: true,
+      builder: MODEL,
+    });
+    expect(yield* Effect.flip(configure(NO_DEFAULT, { builder: null }))).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(yield* configure(NO_DEFAULT, { enabled: false, builder: null })).toMatchObject({
+      enabled: false,
+      builder: null,
+    });
   }).pipe(Effect.provide(layer)),
 );

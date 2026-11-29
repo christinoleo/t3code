@@ -9556,6 +9556,7 @@
   "65c6d82e61f69f6b": "New or spiking errors are triaged into tasks.",
   "b9ae51b5be5fe05e": "Builds this project's T3 tasks into merged pull requests on its own, and asks you only what it can't decide. On also turns on Workflows and lists the project's T3 tasks in Issues. Off starts no new tasks; running ones finish.",
   "ecb89362b343e9a6": "Builder model",
+  "1bcfaad78bed5b00": "Fabryka nie może uruchamiać agentów z modelem automatycznym. Wybierz model buildera albo wybierz model tego projektu w sekcji Nowe wątki.",
   "8f5c618a561c587b": "Builds each task. Unset uses the project's default model.",
   "f7d20782e2767848": "Project default",
   "af7d6b87081459da": "Review models",

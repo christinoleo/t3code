@@ -9555,6 +9555,7 @@
   "65c6d82e61f69f6b": "Nya eller ökande fel triageras till uppgifter.",
   "b9ae51b5be5fe05e": "Bygger det här projektets T3-uppgifter till sammanfogade pull requests på egen hand och frågar dig bara om det den inte kan avgöra. På slår också på Workflows och listar projektets T3-uppgifter under Issues. Av startar inga nya uppgifter; pågående slutförs.",
   "ecb89362b343e9a6": "Byggmodell",
+  "1bcfaad78bed5b00": "Fabriken kan inte starta agenter med en automatisk modell. Välj en byggmodell, eller välj projektets modell under Nya trådar.",
   "8f5c618a561c587b": "Bygger varje uppgift. Ej vald använder projektets standardmodell.",
   "f7d20782e2767848": "Projektets standard",
   "af7d6b87081459da": "Granskningsmodeller",

@@ -266,16 +266,26 @@ export const applyFactorySettingsPatch = (
 /**
  * The server settings patch for one project's factory. Turning it on also turns on Workflows,
  * which run it, and stamps `enabledAt` the first time. The caller then binds the project to its
- * `t3` scope, which settings cannot do.
+ * `t3` scope, which settings cannot do. Null refuses a patch that leaves the factory on with
+ * neither a builder nor the project's saved default model.
  */
 export const factorySettingsPatch = (
   current: FactoryProjectSettings,
   projectId: ProjectId,
   patch: Omit<FactoryProjectSettingsPatch, "enabledAt">,
   now: string,
+  defaultModel: ModelSelection | null,
 ) => {
   const turnsOn = patch.enabled === true && !current.enabled;
   const stamped = turnsOn && current.enabledAt === null ? { ...patch, enabledAt: now } : patch;
+  const enabled = patch.enabled ?? current.enabled;
+  const builder = patch.builder === undefined ? current.builder : patch.builder;
+  const leavesNoModel =
+    enabled &&
+    builder === null &&
+    defaultModel === null &&
+    (turnsOn || (patch.builder === null && current.builder !== null));
+  if (leavesNoModel) return null;
   return {
     turnsOn,
     patch: {

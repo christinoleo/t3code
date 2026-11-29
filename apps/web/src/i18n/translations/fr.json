@@ -9549,6 +9549,7 @@
   "65c6d82e61f69f6b": "Les erreurs nouvelles ou en forte hausse sont triées en tâches.",
   "b9ae51b5be5fe05e": "Transforme seule les tâches T3 de ce projet en pull requests fusionnées, et ne vous demande que ce qu’elle ne peut pas décider. Activée, elle active aussi Workflows et affiche les tâches T3 du projet dans Issues. Désactivée, elle ne lance aucune nouvelle tâche ; celles en cours se terminent.",
   "ecb89362b343e9a6": "Modèle de build",
+  "1bcfaad78bed5b00": "L'usine ne peut pas démarrer d'agents avec un modèle automatique. Choisis un modèle de build, ou choisis le modèle de ce projet dans Nouveaux fils.",
   "8f5c618a561c587b": "Construit chaque tâche. Non défini, utilise le modèle par défaut du projet.",
   "f7d20782e2767848": "Défaut du projet",
   "af7d6b87081459da": "Modèles de revue",
