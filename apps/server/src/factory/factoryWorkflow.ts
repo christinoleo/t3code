@@ -74,6 +74,12 @@ export interface FactoryDeps {
     readonly base: string;
     readonly head: string;
   }) => Effect.Effect<boolean, Error>;
+  readonly checkMerged: (pullRequest: {
+    readonly checkout: string;
+    readonly base: string;
+    readonly head: string;
+    readonly command: string;
+  }) => Effect.Effect<typeof MergedCheck.Type, Error>;
   /** Creates `branch` on the project's origin from `from`, unless it is there already. */
   readonly ensureBranch: (branch: {
     readonly project: string;
@@ -83,6 +89,8 @@ export interface FactoryDeps {
   readonly intake: ReadonlyArray<FactoryIntake.IntakeSource>;
   readonly version: Effect.Effect<AttemptVersion>;
 }
+
+export const MergedCheck = Schema.Struct({ passed: Schema.Boolean, output: Schema.String });
 
 const Projects = Schema.Array(
   Schema.Struct({ id: ProjectId, scope: Schema.String, settings: FactoryProjectSettings }),
@@ -686,6 +694,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
         let rounds = 0;
         let heads = 0;
         let mains = 0;
+        let mergedChecks = 0;
         let merges = 0;
         const spendRound = Effect.fnUntraced(function* (why: string) {
           if (++rounds <= budgets.fixRounds) return;
@@ -805,6 +814,38 @@ const taskWorkflow = (deps: FactoryDeps) =>
               "Main changed": `${base} moved past this pull request's base and changed files it changes. ${task.integration ? "Merge it in" : "Rebase onto it"} and review again.`,
             };
             continue;
+          }
+
+          if (settings.checkCommand.trim() !== "") {
+            const checked = yield* step.try(
+              `merged-check/${++mergedChecks}`,
+              {
+                returns: MergedCheck,
+                retry: { times: budgets.infraRetries, schedule: Schedule.exponential("2 seconds") },
+              },
+              Effect.flatMap(pullRequests.read(pullRequest), (found) =>
+                deps.checkMerged({
+                  checkout: found.workspaceRoot,
+                  base: found.baseBranch,
+                  head: found.headBranch,
+                  command: settings.checkCommand,
+                }),
+              ),
+            );
+            if (checked.outcome === "failed") {
+              facts = yield* needsYou(
+                `The checks on ${url} merged into ${base} could not run: they failed ${budgets.infraRetries + 1} times in a row. Last error: ${checked.reason}. Make sure that checkout can fetch origin and run \`${settings.checkCommand}\`, then retry.`,
+                url,
+              );
+              continue;
+            }
+            if (!checked.value.passed) {
+              yield* fix(
+                url,
+                `Merged into the current ${base}, ${url} fails \`${settings.checkCommand}\`:\n\n\`\`\`\n${checked.value.output}\n\`\`\``,
+              );
+              continue;
+            }
           }
 
           const merge = ++merges;
