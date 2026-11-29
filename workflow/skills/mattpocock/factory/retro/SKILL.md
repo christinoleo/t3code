@@ -29,8 +29,8 @@ When the factory files your retro after an integration epic merges, there is no 
 
 - the epic's threads and its children's, found from each task's linked threads with `read_issue`;
 - the reviewer's `maestro: mistake log` issue, labelled `mistake-log`, and each `maestro: caught` and `maestro: fixed` comment on it;
-- the `## Attempts` list in your task's body: each attempt's phase, outcome, start and end, and the server and skills version that ran it.
-- the `## Slow attempts` list in your task's body: each attempt that ran past the project's slow line, which no one stops.
+- the `## Attempts` list in your task's body: each attempt's phase, outcome, start and end, and the server and skills version that ran it;
+- the `## Slow attempts` list in your task's body: each attempt that ran past the project's slow line for its phase, with its minutes and thread.
 
 Judge them with the `review-change`, `verify` and `principles` skills. There is no score to compute.
 
