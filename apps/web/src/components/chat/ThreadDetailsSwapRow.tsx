@@ -19,9 +19,7 @@ export function ThreadDetailsSwapRow({ snapshot }: { readonly snapshot: HostReso
       muted
       value={`${formatBytes(used)} / ${formatBytes(total)}`}
       tooltip={
-        <span className="text-foreground">
-          {gt("{free} free", { free: formatBytes(free) })}
-        </span>
+        <span className="text-foreground">{gt("{free} free", { free: formatBytes(free) })}</span>
       }
     />
   );
