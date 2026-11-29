@@ -1245,7 +1245,8 @@ it.effect(
           const reviewing = input.prompt.includes("maestro-reviewer");
           return Effect.as(
             !reviewing && key === FactoryTasks.displayKey(children[0]!)
-              ? Effect.sleep("5 minutes")
+              ? // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- runFactory advances the TestClock forever, so this build outlasts its 1-minute slow line.
+                Effect.sleep("5 minutes")
               : Effect.void,
             {
               ending: "completed" as const,
