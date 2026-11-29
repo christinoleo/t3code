@@ -9,6 +9,8 @@ disable-model-invocation: true
 
 # Plan to GitHub Issues: epic plus tasks
 
+For a project tracked in T3's task store (`t3`, as for t3code), use `to-tickets` instead: this skill writes GitHub issues, and GitHub issues are not where that work is recorded.
+
 Convert the current approved plan into a GitHub Issues epic with properly structured tasks and
 dependencies. This bridges the gap between "we know what to do" and "let's track execution."
 

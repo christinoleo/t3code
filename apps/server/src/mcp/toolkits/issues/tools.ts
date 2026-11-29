@@ -298,7 +298,8 @@ const RelationsParameter = IssueRelationsInput.annotate({
 });
 
 const CreateIssueTool = Tool.make("create_issue", {
-  description: "File an issue in a project's tracker.",
+  description:
+    "File an issue in a project's tracker. The agent that picks it up gets only its title and body, not this conversation, so write down why the work exists and how to tell it is done.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(

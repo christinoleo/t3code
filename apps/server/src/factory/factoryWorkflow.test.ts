@@ -521,8 +521,14 @@ it.effect(
           },
         }),
       );
+      const body = [
+        '## Why\n\n"It never ships." Leo waits on it.',
+        "## What Leo sees when it's done\n\n1. It ships.",
+        "## Done means\n\n- Given a build, when it runs, then it ships.",
+        "## Known so far (writer's guesses)\n\n- `ship.ts`",
+      ].join("\n\n");
       const task = yield* tasks.create(
-        { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+        { scope: ProjectId.make("alpha"), title: "Ship it", body },
         PERSON,
       );
       const started: Array<Started> = [];
@@ -572,6 +578,7 @@ it.effect(
         "Last attempt: Stuck. Try next: Read the logs.",
       );
       expect(promptOf(started, "build/8")).toContain("Leo's answer: Use the other machine.");
+      expect(promptOf(started, "build/8")).toContain(`# Ship it\n\n${body}`);
       expect((yield* tasks.get(task.id)).state).toBe("dropped");
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
@@ -1478,7 +1485,9 @@ it.effect("Leo's issue comment answers Needs you, even on an issue that refuses 
         const run = yield* taskRun;
         yield* waitAsked(run.runId, 1);
         yield* tick(1);
-        expect(github.posted.at(-1)?.body).toContain("Reply here to answer.");
+        const bodies = github.posted.map((post) => post.body);
+        expect(bodies.some((body) => body.includes("is now Building"))).toBe(true);
+        expect(bodies.filter((body) => /Needs you|Which API\?/.test(body))).toEqual([]);
 
         mirrored.updatedAt = github.later();
         mirrored.comments.push({

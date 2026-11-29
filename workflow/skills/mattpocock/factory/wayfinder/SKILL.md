@@ -112,6 +112,7 @@ When the project's tracker is T3's own (`t3`, the factory's task store), its way
 - **Child and blocking:** `relations.parent` (the map) and `relations.blockedBy` on `create_issue` and `update_issue`. Pass the blockers when you create a ticket, not in a second pass: a Ready ticket with no open blocker is taken within a minute.
 - **Claim:** the factory's, not yours. It moves a ticket from Ready to Building when it takes it, so do not assign anyone.
 - **Frontier:** the map's children (`read_issue` on the map) that are Ready and carry no `blocked` label (`list_issues` shows the labels).
+- **Body:** the agent that resolves a ticket gets its body and nothing else. Start it with `## Question`, then the four sections of `to-tickets`' T3 task template (Why, with the user's words quoted; What the user sees when it's done; Done means; Known so far). Build tickets that graduate from the map go through `to-tickets`. File from the thread charting the map, never with `gh issue create`, so the tickets show in its Factory panel.
 
 With the factory on for the project, it runs every frontier ticket itself: research alone, and each grilling, prototype or task ticket in a thread it primes for Leo, with a Needs-you question that links to it. So charting there skips step 5, and Leo works a hands-on ticket from its primed thread.
 
