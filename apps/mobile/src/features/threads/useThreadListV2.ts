@@ -3,7 +3,7 @@ import type { EnvironmentId, FactoryThreadState } from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
 
 import { keepMarked } from "../../i18n/messages";
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
@@ -40,7 +40,7 @@ function observeInbox(
 ) {
   return threadListInboxReturns.observe(
     threads,
-    (thread) => factoryThreadStates.get(`${thread.environmentId}:${thread.id}`) ?? null,
+    (thread) => factoryThreadStates.get(scopedThreadKey(thread.environmentId, thread.id)) ?? null,
   );
 }
 

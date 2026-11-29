@@ -16,10 +16,6 @@ type WorkingThreadInput = Pick<
   | "runtime"
 >;
 
-/**
- * `factory` is the state of the factory work the thread filed. While that work builds, the thread
- * reads as working; while a task of it needs you, it waits in the Inbox.
- */
 export function isThreadWorking(
   thread: WorkingThreadInput,
   factory: FactoryThreadState | null = null,

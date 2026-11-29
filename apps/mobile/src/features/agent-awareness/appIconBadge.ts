@@ -1,14 +1,16 @@
 import * as Notifications from "expo-notifications";
+import { Platform } from "react-native";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { workflowsNeedsYouCountAtom } from "../../state/factory";
 
-/** The app icon counts what waits on a person in Workflows, as the Workflows tab does. */
 export function installAppIconBadge(): () => void {
+  // Android launchers badge from active notifications, and expo-notifications cancels every
+  // notification when the count there is set to 0.
+  if (Platform.OS !== "ios") return () => undefined;
   return appAtomRegistry.subscribe(
     workflowsNeedsYouCountAtom,
     (count) => {
-      // The launcher may not support badges, or permission may be off; neither is an error here.
       void Notifications.setBadgeCountAsync(count).catch(() => undefined);
     },
     { immediate: true },

@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { factoryThreadState, type EnvironmentId, type FactoryThreadState } from "@t3tools/contracts";
+import {
+  factoryThreadState,
+  type EnvironmentId,
+  type FactoryThreadState,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { connectedEnvironmentIdsAtom } from "./presentation";
 import { serverEnvironment } from "./server";
 
@@ -12,10 +18,6 @@ const workflowsEnvironmentIdsAtom = Atom.make((get): ReadonlyArray<EnvironmentId
   ),
 ).pipe(Atom.withLabel("mobile-factory:workflows-environment-ids"));
 
-/**
- * The state of the factory work each chat filed, keyed `<environment>:<thread>`. A chat may file
- * into a factory on another machine, so every connected factory is read.
- */
 export const factoryThreadStatesAtom = Atom.make(
   (get): ReadonlyMap<string, FactoryThreadState> =>
     new Map(
@@ -27,20 +29,19 @@ export const factoryThreadStatesAtom = Atom.make(
           const state = factoryThreadState(source);
           return source.threadId === null || state === null
             ? []
-            : [[`${source.environmentId}:${source.threadId}`, state] as const];
+            : [[scopedThreadKey(source.environmentId, source.threadId), state] as const];
         }),
       ),
     ),
 ).pipe(Atom.withLabel("mobile-factory:thread-states"));
 
-export function useFactoryThreadState(environmentId: EnvironmentId, threadId: string) {
+export function useFactoryThreadState(environmentId: EnvironmentId, threadId: ThreadId) {
   return useAtomValue(
     factoryThreadStatesAtom,
-    (states) => states.get(`${environmentId}:${threadId}`) ?? null,
+    (states) => states.get(scopedThreadKey(environmentId, threadId)) ?? null,
   );
 }
 
-/** What waits on a person across connected environments: open questions and paused runs. */
 export const workflowsNeedsYouCountAtom = Atom.make((get) =>
   get(workflowsEnvironmentIdsAtom).reduce(
     (count, environmentId) =>

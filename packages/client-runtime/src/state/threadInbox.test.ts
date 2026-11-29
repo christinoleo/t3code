@@ -265,7 +265,6 @@ describe("createInboxReturnTracker", () => {
     expect(tracker.observe([thread("a", false)], factoryOf).isWorking(thread("a", false))).toBe(
       true,
     );
-    // An approval in the chat itself still asks for you while its factory work builds.
     expect(isThreadWorking({ ...thread("a", true), hasPendingApprovals: true }, "open")).toBe(
       false,
     );

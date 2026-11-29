@@ -61,7 +61,6 @@ export function useEnabledNavigationTabs() {
   return enabledNavigationTabs(order, hidden);
 }
 
-/** Each tab's badge text; a tab with nothing waiting has none. */
 export function useNavigationTabBadges(): Partial<Record<NavigationTab, string>> {
   const needsYou = useAtomValue(workflowsNeedsYouCountAtom);
   return needsYou > 0 ? { workflows: String(needsYou) } : {};
