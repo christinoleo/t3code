@@ -29,9 +29,12 @@ When the factory files your retro after an integration epic merges, there is no 
 
 - the epic's threads and its children's, found from each task's linked threads with `read_issue`;
 - the reviewer's `maestro: mistake log` issue, labelled `mistake-log`, and each `maestro: caught` and `maestro: fixed` comment on it;
-- the `## Attempts` list in your task's body: each attempt's phase, outcome, start and end, and the server and skills version that ran it.
+- the `## Attempts` list in your task's body: each attempt's phase, outcome, start and end, and the server and skills version that ran it;
+- the `## Slow attempts` list in your task's body: each attempt that ran past the project's slow line for its phase, with its minutes and thread.
 
 Judge them with the `review-change`, `verify` and `principles` skills. There is no score to compute.
+
+For each slow attempt, read its thread and say in your report why it was slow, naming the attempt: repeated checks, a stuck command, a vague ticket, a large scope, or what else you find. What would make the next one faster is an improvement like any other below.
 
 File each improvement with `create_issue` on the project's `t3` tracker, labelled `self-improvement`: a build task, which stays Ready for the queue to build through the normal build and review, or a `kind/task` for one only Leo can do. The epic's digest lists every task you file with that label.
 

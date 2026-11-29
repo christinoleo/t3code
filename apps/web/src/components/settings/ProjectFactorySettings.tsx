@@ -53,12 +53,16 @@ const BUDGETS = {
     description: msg("Restarts and lost machines in a row before Needs you."),
   },
   buildTimeoutMinutes: {
-    title: msg("Build time limit"),
-    description: msg("Minutes before a build counts as stalled."),
+    title: msg("Slow build"),
+    description: msg(
+      "Minutes before a build counts as slow for the epic retro. It is never stopped.",
+    ),
   },
   reviewTimeoutMinutes: {
-    title: msg("Review time limit"),
-    description: msg("Minutes before a review counts as stalled."),
+    title: msg("Slow review"),
+    description: msg(
+      "Minutes before a review counts as slow for the epic retro. Also how long CI checks may take.",
+    ),
   },
 } satisfies Record<keyof FactoryBudgets, { title: string; description: string }>;
 
