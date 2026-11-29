@@ -290,8 +290,7 @@ const decodeChainRow = Schema.decodeUnknownSync(
     closed_at: Schema.NullOr(Schema.String),
   }),
 );
-/** How long a thread whose filed work all closed keeps showing it. */
-const SOURCE_KEPT_DAYS = 7;
+const CLOSED_SOURCE_VISIBLE_DAYS = 7;
 const encodeExternal = Schema.encodeSync(Schema.fromJsonString(ExternalIssue));
 const NEVER_MIRRORED = -1;
 
@@ -594,7 +593,7 @@ const make = Effect.gen(function* () {
 
   const bySource: FactoryTasks["Service"]["bySource"] = Effect.gen(function* () {
     const since = DateTime.formatIso(
-      DateTime.subtract(yield* DateTime.now, { days: SOURCE_KEPT_DAYS }),
+      DateTime.subtract(yield* DateTime.now, { days: CLOSED_SOURCE_VISIBLE_DAYS }),
     );
     const chains = (yield* sql`
       SELECT id, parent_id, state, author_json, closed_at FROM factory_tasks
