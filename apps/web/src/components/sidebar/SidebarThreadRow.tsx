@@ -1244,7 +1244,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const prBadge =
     prBadgeShape?.kind === "stack" || pr || currentLinkedPr ? (
       <ThreadPullRequestBadgeControl
-        render={<InlineButton />}
+        render={<InlineButton className="min-w-3 shrink" />}
         badge={prBadgeShape}
         pullRequests={thread.pullRequests}
         number={pr?.number ?? currentLinkedPr?.number}
@@ -1278,6 +1278,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ThreadLinkBadge
       control={
         <InlineButton
+          className="min-w-3 shrink"
           aria-label={issueLabel}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
