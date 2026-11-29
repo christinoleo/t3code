@@ -171,6 +171,11 @@ describe("FactorySources", () => {
         ]);
         yield* TestClock.adjust("2 days");
         expect(yield* sources.read).toEqual([]);
+
+        yield* file("Next week's work", agent("thread-lead"));
+        expect(
+          (yield* sources.read).map((source) => source.tasks.map((task) => task.title)),
+        ).toEqual([["Next week's work"]]);
       }).pipe(Effect.provide(layer)),
   );
 

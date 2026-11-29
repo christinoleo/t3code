@@ -87,8 +87,8 @@ export const FactorySourceTask = Schema.Struct({
 export type FactorySourceTask = typeof FactorySourceTask.Type;
 
 /**
- * The factory work an agent thread filed, all of it, while any is open or closed recently: an
- * epic's children count as filed by whoever filed the epic.
+ * The factory work an agent thread filed: its open tasks, those closed in the last week, and the
+ * rest of any tree still open. An epic's children count as filed by whoever filed the epic.
  * A null `threadId` holds the work no thread filed, past Ready, and none of it closed.
  */
 export const FactorySourceThread = Schema.Struct({
