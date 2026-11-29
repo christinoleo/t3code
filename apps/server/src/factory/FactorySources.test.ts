@@ -57,6 +57,10 @@ describe("FactorySources", () => {
       const finished = yield* file("Finished alone", agent("thread-idle"));
       yield* tasks.transition(finished.id, "dropped", FACTORY);
       yield* file("Filed by hand", { kind: "person", name: "Leo" });
+      const linked = yield* file("Filed from a linked machine", {
+        ...agent("thread-lead"),
+        environmentId: "env-omarchy",
+      });
 
       const runId = "run-split";
       yield* store.runStarted({
@@ -77,6 +81,7 @@ describe("FactorySources", () => {
       expect(yield* sources.read).toEqual([
         {
           threadId: "thread-lead",
+          environmentId: HERE,
           tasks: [
             { key: "T3-2", title: "Epic", state: "ready", url: epic.url, workers: [] },
             {
@@ -97,10 +102,24 @@ describe("FactorySources", () => {
             { key: "T3-4", title: "Done part", state: "dropped", url: done.url, workers: [] },
           ],
         },
+        {
+          threadId: "thread-lead",
+          environmentId: "env-omarchy",
+          tasks: [
+            {
+              key: "T3-7",
+              title: "Filed from a linked machine",
+              state: "ready",
+              url: linked.url,
+              workers: [],
+            },
+          ],
+        },
       ]);
 
       yield* tasks.transition(split.id, "dropped", FACTORY);
       yield* tasks.transition(epic.id, "dropped", FACTORY);
+      yield* tasks.transition(linked.id, "dropped", FACTORY);
       expect(yield* sources.read).toEqual([]);
     }).pipe(Effect.provide(layer)),
   );

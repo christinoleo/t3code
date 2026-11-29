@@ -213,7 +213,12 @@ export class FactoryTasks extends Context.Service<
      * the thread that filed the epic.
      */
     readonly bySource: Effect.Effect<
-      ReadonlyArray<{ readonly threadId: string; readonly tasks: ReadonlyArray<Task> }>,
+      ReadonlyArray<{
+        readonly threadId: string;
+        /** Unset is this machine. */
+        readonly environmentId: string | undefined;
+        readonly tasks: ReadonlyArray<Task>;
+      }>,
       TaskStoreError
     >;
     readonly update: (id: TaskId, patch: TaskPatch, by: Actor) => Effect.Effect<Task, TaskError>;
@@ -271,6 +276,13 @@ const TaskRow = Schema.Struct({
   comment_count: Schema.Int,
 });
 const decodeTaskRow = Schema.decodeUnknownSync(TaskRow);
+
+const sourceKey = (author: { readonly threadId: string; readonly environmentId?: string }) =>
+  JSON.stringify([author.environmentId ?? null, author.threadId]);
+const sourceOfKey = (key: string) => {
+  const [environmentId, threadId] = JSON.parse(key) as [string | null, string];
+  return { threadId, environmentId: environmentId ?? undefined };
+};
 const decodeChainRow = Schema.decodeUnknownSync(
   Schema.Struct({
     id: Schema.Int,
@@ -573,7 +585,7 @@ const make = Effect.gen(function* () {
       at !== undefined;
       at = at.parent === null ? undefined : withAncestors.get(at.parent)
     ) {
-      if (at.author.kind === "agent") source = at.author.threadId;
+      if (at.author.kind === "agent") source = sourceKey(at.author);
     }
     return source;
   };
@@ -623,7 +635,7 @@ const make = Effect.gen(function* () {
       if (source === null || !sources.has(source)) continue;
       groups.set(source, [...(groups.get(source) ?? []), task]);
     }
-    return [...groups].map(([threadId, tasks]) => ({ threadId, tasks }));
+    return [...groups].map(([key, tasks]) => ({ ...sourceOfKey(key), tasks }));
   });
 
   const create: FactoryTasks["Service"]["create"] = Effect.fn("FactoryTasks.create")(

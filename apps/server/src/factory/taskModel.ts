@@ -4,7 +4,12 @@ import { TASK_STATES, type TaskKind, TaskState } from "@t3tools/contracts";
 export const Actor = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("factory"), runId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("person"), name: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("agent"), threadId: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("agent"),
+    threadId: Schema.String,
+    /** A linked machine's thread; unset is this machine's. */
+    environmentId: Schema.optional(Schema.String),
+  }),
   Schema.Struct({ kind: Schema.Literal("tracker"), url: Schema.String }),
 ]);
 export type Actor = typeof Actor.Type;

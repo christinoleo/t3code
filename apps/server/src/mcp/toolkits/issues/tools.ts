@@ -9,6 +9,7 @@ import {
   IssueTrackerKind,
   IssueUnavailableError,
   McpCapabilityUnavailableError,
+  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
@@ -299,6 +300,7 @@ const RelationsParameter = IssueRelationsInput.annotate({
 const CreateIssueTool = Tool.make("create_issue", {
   description: "File an issue in a project's tracker.",
   parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(
       ProjectId.annotate({ description: "Defaults to this thread's project." }),
     ),
