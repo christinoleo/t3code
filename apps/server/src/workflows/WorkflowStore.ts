@@ -2,6 +2,7 @@ import {
   type MilestoneEvent,
   MilestoneId,
   type WorkflowCounts,
+  type WorkflowOpenQuestion,
   WorkflowRun,
   type WorkflowRunReference,
   WorkflowRunStatus,
@@ -124,12 +125,7 @@ interface ReferenceRow {
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
 
-export interface OpenQuestion {
-  readonly runId: string;
-  readonly name: string;
-  readonly title: string;
-  readonly askedAt: string;
-}
+export type OpenQuestion = WorkflowOpenQuestion;
 
 export const questionTitle = (wait: Pick<WaitRow, "name" | "request_json">) => {
   const request = wait.request_json === null ? null : jsonValue(wait.request_json);

@@ -39,7 +39,21 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 let originalFavicon: HTMLLinkElement | undefined;
 let badgeFavicon: HTMLLinkElement | undefined;
 
-export function setNotificationBadge(count: number) {
+let unreadThreadCount = 0;
+let openQuestionCount = 0;
+
+export function setUnreadThreadBadge(count: number) {
+  unreadThreadCount = count;
+  renderNotificationBadge();
+}
+
+export function setWorkflowQuestionBadge(count: number) {
+  openQuestionCount = count;
+  renderNotificationBadge();
+}
+
+function renderNotificationBadge() {
+  const count = unreadThreadCount + openQuestionCount;
   const bridge = window.desktopBridge;
   let image: string | null = null;
   if (count > 0 && (!bridge || bridge.getClientPlatform() === "win32")) {

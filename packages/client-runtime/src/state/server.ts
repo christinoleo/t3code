@@ -1787,6 +1787,10 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
+    workflowOpenQuestions: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:workflows:open-questions",
+      tag: WS_METHODS.workflowsOpenQuestions,
+    }),
     factorySources: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:factory:sources",
       tag: WS_METHODS.factorySourcesSubscribe,

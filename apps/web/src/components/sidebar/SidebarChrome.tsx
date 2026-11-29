@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -44,6 +50,8 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
+import { useWorkflowQuestionCount } from "../workflows/workflowQuestions";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -207,13 +215,15 @@ function SidebarUtilityItem({
   icon,
   label,
   onClick,
+  count = 0,
 }: {
   icon: ReactNode;
   label: string;
   onClick: () => void;
+  count?: number;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    <SidebarMenuItem className="relative shrink-0">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
@@ -222,6 +232,13 @@ function SidebarUtilityItem({
         }
         label={label}
       />
+      {count > 0 ? (
+        <span className="pointer-events-none absolute -top-1 -right-1" aria-hidden>
+          <Badge size="sm" variant="destructive">
+            {count > 9 ? "9+" : count}
+          </Badge>
+        </span>
+      ) : null}
     </SidebarMenuItem>
   );
 }
@@ -236,6 +253,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const openQuestions = useWorkflowQuestionCount();
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -251,6 +270,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleIssuesClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
+  };
+  const handleWorkflowsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/workflows" });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -299,6 +322,21 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               icon={<IssueGlyph.issue />}
               label={gt("Issues", { $context: "sidebar link to the list of issues" })}
               onClick={handleIssuesClick}
+            />
+          ) : null}
+          {workflowsReachable ? (
+            <SidebarUtilityItem
+              icon={<WorkflowIcon />}
+              label={
+                openQuestions > 0
+                  ? gt(
+                      "Workflows: {count, plural, one {{count} open question} other {{count} open questions}}",
+                      { count: openQuestions },
+                    )
+                  : gt("Workflows", { $context: "sidebar link to the Workflows page" })
+              }
+              onClick={handleWorkflowsClick}
+              count={openQuestions}
             />
           ) : null}
           <SidebarUtilityItem

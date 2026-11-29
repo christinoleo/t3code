@@ -82,7 +82,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
   ...(await original()),
   playNotificationSound: state.sound,
   unlockNotificationAudio: state.unlock,
-  setNotificationBadge: state.badge,
+  setUnreadThreadBadge: state.badge,
 }));
 
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";

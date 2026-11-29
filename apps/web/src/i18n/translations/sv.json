@@ -3357,7 +3357,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3369,7 +3372,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -12536,6 +12542,8 @@
   "2a50e229df85d553": "Gå framåt",
   "8aa6404c8018ea67": "T3 Code start",
   "8e9626aa27cb188a": "Ärenden",
+  "1fa9cb235846a69f": "Arbetsflöden: {count, plural, one {{count} öppen fråga} other {{count} öppna frågor}}",
+  "1f82d91d6d3389d4": "Arbetsflöden",
   "9d2fc1003e82feb1": "Användning",
   "20283eb1dd6119f9": "{count, plural, one {{count} bilaga} other {{count} bilagor}}",
   "ffedb03b620f97a9": "Ej skickat utkast",
@@ -13066,6 +13074,8 @@
   "672a3dae06b39402": "Öppna på en egen sida",
   "7755500a4cde5066": "Stäng panelen",
   "b8dcbc93a2ca1861": "Körningen listar det inte längre.",
+  "895476ce424a75fb": "Ett arbetsflöde behöver dig",
+  "8ae536e0c8b09be5": "Öppna frågan",
   "115c69de3202f664": "Öppna",
   "a2bbf464a3be4882": "{count, plural, =1 {1:a försöket} =2 {2:a försöket} =3 {3:e försöket} other {försök {count}}}",
   "0398ca6c1d24b92d": "i kö, näst på tur",

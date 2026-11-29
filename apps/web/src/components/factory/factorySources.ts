@@ -58,6 +58,17 @@ const threadKeysAcross = Atom.family((environmentIdsKey: string) =>
   ).pipe(Atom.withLabel(`factory:thread-keys:${environmentIdsKey}`)),
 );
 
+const needsYouThreadKeysAcross = Atom.family((environmentIdsKey: string) =>
+  Atom.make(
+    (get): ReadonlySet<string> =>
+      new Set(
+        [...get(sourcesAcross(environmentIdsKey))]
+          .filter(([, source]) => factoryThreadState(source) === "needs-you")
+          .map(([key]) => key),
+      ),
+  ).pipe(Atom.withLabel(`factory:needs-you-thread-keys:${environmentIdsKey}`)),
+);
+
 /** Work no thread filed, by its latest worker, which may run on another machine than the factory. */
 const unfiledWorkerStatesAcross = Atom.family((environmentIdsKey: string) =>
   Atom.make(
@@ -102,6 +113,10 @@ export function useFactoryThreadState(environmentId: EnvironmentId, threadId: Th
 
 export function useFactoryThreadKeys(): ReadonlySet<string> {
   return useAtomValue(threadKeysAcross(useEnvironmentIdsKey()));
+}
+
+export function useFactoryNeedsYouThreadKeys(): ReadonlySet<string> {
+  return useAtomValue(needsYouThreadKeysAcross(useEnvironmentIdsKey()));
 }
 
 export function useUnfiledFactoryWorkerStates(): ReadonlyMap<string, FactoryThreadState> {
