@@ -1193,9 +1193,14 @@ export const makeFactoryWorkflows = (deps: FactoryDeps) => {
             yield* store.entries(UNSETTLED, UnsettledThread),
             ({ value }) =>
               Effect.flatMap(deps.settle(value), (done) =>
-                done || now - value.since > Duration.toMillis(SETTLE_GIVES_UP_AFTER)
+                done
                   ? unsettled(value).delete
-                  : Effect.void,
+                  : now - value.since > Duration.toMillis(SETTLE_GIVES_UP_AFTER)
+                    ? Effect.andThen(
+                        Effect.logWarning("factory gave up settling a worker thread", value),
+                        unsettled(value).delete,
+                      )
+                    : Effect.void,
               ),
             { concurrency: "unbounded", discard: true },
           );
