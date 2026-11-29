@@ -960,9 +960,16 @@ interface FakeIssue {
     readonly author?: string;
   }>;
   blockedBy: Array<string>;
+  closedAs?: string | undefined;
   readonly refusesLabels?: boolean;
+  readonly readOnly?: boolean;
 }
 
+const GITHUB_STATES = [
+  { category: "open", name: "Open" },
+  { category: "closed", name: "Completed", closeReason: "completed" },
+  { category: "closed", name: "Not planned", closeReason: "not-planned" },
+] as const;
 const REPO = { tracker: "github", host: "github.com", scope: "me/alpha" } as const;
 const VIEWER_LOGIN = "leo";
 const issueUrl = (key: string) => `https://github.com/me/alpha/issues/${key}`;
@@ -1013,7 +1020,8 @@ const fakeTracker = (issues: ReadonlyArray<FakeIssue> = []) => {
           createdAt: "2026-11-28T08:00:00.000Z",
           state: issue.open
             ? { category: "open", name: "Open" }
-            : { category: "closed", name: "Closed" },
+            : { category: "closed", name: issue.closedAs ?? "Closed" },
+          states: GITHUB_STATES,
           labels: issue.labels.map((name) => ({ name, color: null })),
           events: issue.events,
           viewer: VIEWER_LOGIN,
@@ -1023,7 +1031,7 @@ const fakeTracker = (issues: ReadonlyArray<FakeIssue> = []) => {
             url: `${issueUrl(issue.key)}#comment-${index}`,
             ...comment,
           })),
-          writable: true,
+          writable: issue.readOnly !== true,
           capabilities: { labels: true, comment: true, relations: true },
           relations: {
             parent: null,
@@ -1052,6 +1060,13 @@ const fakeTracker = (issues: ReadonlyArray<FakeIssue> = []) => {
           issue.blockedBy = input.relations.blockedBy.map((ref) => ref.key);
         }
         return Effect.void;
+      }),
+    setState: (input) =>
+      Effect.sync(() => {
+        const issue = find(input.key);
+        issue.updatedAt = later();
+        issue.open = input.state === "Open";
+        issue.closedAs = issue.open ? undefined : input.state;
       }),
   };
   return { issues: fake, reads, posted, later };
@@ -1172,11 +1187,19 @@ it.effect(
 
           yield* tasks.transition(first.id, "dropped", PERSON, "Not now.");
           yield* tick(3);
-          expect((yield* tasks.get(first.id)).state).toBe("dropped");
+          expect(blocker).toMatchObject({ open: false, closedAs: "Not planned" });
 
           yield* tick(4);
-          const readsBefore = github.reads.length;
+          expect((yield* tasks.get(first.id)).state).toBe("dropped");
+
+          yield* tasks.transition(first.id, "ready", PERSON, "Back on.");
           yield* tick(5);
+          expect(blocker.open).toBe(true);
+
+          yield* tick(6);
+          expect((yield* tasks.get(first.id)).state).toBe("ready");
+          const readsBefore = github.reads.length;
+          yield* tick(7);
           expect(github.reads.length).toBe(readsBefore);
         }),
       );
@@ -1185,10 +1208,44 @@ it.effect(
         { key: "5", body: expect.stringContaining("**Decided:** Kept the API") },
         { key: "5", body: expect.stringContaining("**T3-1** is now Dropped.\n\nNot now.") },
         { key: "6", body: expect.stringContaining("Talk 5 (T3-1) was dropped") },
+        { key: "5", body: expect.stringContaining("**T3-1** is now Ready.\n\nBack on.") },
       ]);
       const { entries } = yield* tasks.timeline(first.id);
       expect(entries.filter((entry) => entry.type === "comment")).toEqual([]);
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect("a finished task closes its issue as completed, unless the issue is read-only", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(ON_AT_NINE);
+    const own = issue("10");
+    const upstream = issue("11", { readOnly: true });
+    const github = fakeTracker([own, upstream]);
+    const factory = { kind: "factory", runId: "run-1" } as const;
+    for (const key of ["10", "11"]) {
+      const task = yield* tasks.create(
+        {
+          scope: ProjectId.make("alpha"),
+          title: `Ship ${key}`,
+          body: "",
+          external: mirroring(key),
+        },
+        PERSON,
+      );
+      yield* tasks.transition(task.id, "building", factory);
+      yield* tasks.transition(task.id, "done", factory);
+    }
+
+    yield* runFactory(
+      depsOver(tasks, settings, [], undefined, github.issues),
+      Effect.andThen(tick(0), tick(1)),
+      { agents: scripted(() => "never") },
+    );
+
+    expect(own).toMatchObject({ open: false, closedAs: "Completed" });
+    expect(upstream.open).toBe(true);
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
 it.effect("Leo's issue comment answers Needs you, even on an issue that refuses labels", () =>
