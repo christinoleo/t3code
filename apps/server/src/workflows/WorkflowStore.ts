@@ -123,6 +123,23 @@ interface ReferenceRow {
 // Rows keep JSON as text. Everything stored was a JSON value when it was written.
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
+
+export interface OpenQuestion {
+  readonly runId: string;
+  readonly name: string;
+  readonly title: string;
+  readonly askedAt: string;
+}
+
+export const questionTitle = (wait: Pick<WaitRow, "name" | "request_json">) => {
+  const request = wait.request_json === null ? null : jsonValue(wait.request_json);
+  const title =
+    request !== null && typeof request === "object" && !Array.isArray(request)
+      ? (request as { readonly title?: unknown }).title
+      : undefined;
+  return typeof title === "string" && title.trim() !== "" ? title : wait.name;
+};
+
 /** A `subject_json` as this store wrote it. */
 export const subjectOf = (text: string) => JSON.parse(text) as WorkflowRunSubject;
 
@@ -559,14 +576,6 @@ export const make = Effect.gen(function* () {
       ...news,
     } as WorkflowMilestone);
   });
-  const questionTitle = (wait: Pick<WaitRow, "name" | "request_json">) => {
-    const request = wait.request_json === null ? null : jsonValue(wait.request_json);
-    const title =
-      request !== null && typeof request === "object" && !Array.isArray(request)
-        ? (request as { readonly title?: unknown }).title
-        : undefined;
-    return typeof title === "string" && title.trim() !== "" ? title : wait.name;
-  };
   /** A question claimed by an answer or its timeout is resolved, whichever claimed it. */
   const questionClaimed = Effect.fn("WorkflowStore.questionClaimed")(function* (
     runId: string,
