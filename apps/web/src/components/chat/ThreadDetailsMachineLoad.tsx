@@ -12,6 +12,7 @@ import { useServerConfigs } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { ThreadDetailsSwapRow } from "./ThreadDetailsSwapRow";
 import { UsageRow, type UsageTone } from "./ThreadDetailsUsage";
 
 const toneOf = (level: HostPressureLevel | undefined): UsageTone =>
@@ -92,6 +93,7 @@ export function ThreadDetailsMachineLoad({
             </span>
           }
         />
+        <ThreadDetailsSwapRow snapshot={snapshot} />
         {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
           <UsageRow
             label={gt("Disk", { $context: "machine load row label" })}

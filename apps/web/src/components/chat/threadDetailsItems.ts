@@ -34,7 +34,6 @@ export const THREAD_DETAILS_ITEMS = [
     label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
     defaultVisible: false,
   },
-  { id: "machineResources", label: msg("Machine resources"), defaultVisible: false },
 ] as const;
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
@@ -103,7 +102,6 @@ export const THREAD_DETAILS_BLOCKS = [
     group: null,
     label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
   },
-  { id: "machineResources", group: null, label: msg("Machine resources") },
 ] as const;
 
 export type ThreadDetailsBlockId = (typeof THREAD_DETAILS_BLOCKS)[number]["id"];
