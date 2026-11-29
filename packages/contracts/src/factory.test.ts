@@ -21,9 +21,14 @@ const task = (key: string, state: "building" | "needs-you", workers: string[]) =
 describe("unfiledFactoryWorkers", () => {
   it("lists each unfiled task's latest worker with whether it needs you", () => {
     const sources: FactorySources = [
-      { threadId: ThreadId.make("filer"), tasks: [task("T3-1", "building", ["filed-worker"])] },
+      {
+        threadId: ThreadId.make("filer"),
+        environmentId: EnvironmentId.make("env"),
+        tasks: [task("T3-1", "building", ["filed-worker"])],
+      },
       {
         threadId: null,
+        environmentId: EnvironmentId.make("env"),
         tasks: [
           task("T3-2", "needs-you", ["old-build", "review"]),
           task("T3-3", "building", ["build"]),
