@@ -833,10 +833,15 @@ it.effect(
           act: () => Effect.sync(() => void (landed = true)),
         },
       });
+      class RefLocked extends Schema.TaggedError<RefLocked>()("RefLocked", {
+        message: Schema.String,
+      }) {}
       let mainChecks = 0;
       const baseTouchedSinceFork = () =>
         Effect.suspend(() =>
-          ++mainChecks <= 6 ? Effect.fail(new Error("cannot lock ref")) : Effect.succeed(false),
+          ++mainChecks <= 6
+            ? Effect.fail(new RefLocked({ message: "cannot lock ref" }))
+            : Effect.succeed(false),
         );
 
       yield* runFactory(
