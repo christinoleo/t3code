@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -24,7 +25,7 @@ import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.
 import { unavailable, WorkflowForge, WorkflowForgeError } from "../workflows/WorkflowForge.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { factoryEngine, runFactory } from "./factory.testkit.ts";
-import type { FactoryDeps } from "./factoryWorkflow.ts";
+import { type FactoryDeps, taskBranch } from "./factoryWorkflow.ts";
 import type { Machine, MachineReport } from "./FactoryPlacement.ts";
 import { enabledProjects } from "./FactorySettings.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
@@ -236,7 +237,7 @@ it.effect("a ready task is built, reviewed and merged by one run, then ends Done
             state: "open",
             mergeability: "mergeable",
             url: PULL_REQUEST,
-            headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+            headBranch: taskBranch(task, 0),
             checks: [{ name: "test", status: "success", description: null, url: null }],
           } as never),
         act: (pullRequest, action, options) =>
@@ -626,7 +627,7 @@ it.effect(
               state: "open",
               mergeability: "mergeable",
               url: PULL_REQUEST,
-              headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+              headBranch: taskBranch(task, 0),
               checks: [{ name: "test", status: "success", description: null, url: null }],
             } as never),
           act: () => Effect.void,
@@ -658,6 +659,51 @@ it.effect(
         ["review/1", "gpt-build"],
       ]);
       expect((yield* tasks.get(task.id)).state).toBe("done");
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect(
+  "a task whose key another store's task left a branch under builds on a branch of its own",
+  () =>
+    Effect.gen(function* () {
+      const alpha = ProjectId.make("alpha");
+      const elsewhere = yield* Effect.provide(
+        Effect.flatMap(FactoryTasks.FactoryTasks, (other) =>
+          other.create({ scope: alpha, title: "Machine load swap", body: "" }, PERSON),
+        ),
+        Layer.fresh(store),
+      );
+      const origin = new Set(["main", "factory/T3-1", taskBranch(elsewhere, 0)]);
+      yield* TestClock.adjust("1 minute");
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const task = yield* tasks.create({ scope: alpha, title: "Ship it", body: "" }, PERSON);
+      expect(FactoryTasks.displayKey(task)).toBe(FactoryTasks.displayKey(elsewhere));
+      const started: Array<Started> = [];
+
+      yield* runFactory(
+        depsOver(tasks, settings),
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* startedBy(yield* tickAt(0));
+          const run = yield* taskRun;
+          yield* waitAsked(run.runId, 1);
+          yield* workflows.answer(run.runId, "needs-you/1", { choice: "drop" });
+          yield* workflows.waitFor(run.runId, (found) => found.status === "stopped");
+        }),
+        { agents: scripted(() => GAVE_UP, started) },
+      );
+
+      const rounds = started.map((input) => ({
+        branch: /^Branch: (.+)$/m.exec(input.prompt)![1]!,
+        from: input.launch?.workspace,
+      }));
+      expect(rounds).toHaveLength(2);
+      expect(new Set(rounds.map((round) => round.branch)).size).toBe(1);
+      for (const round of rounds) {
+        expect(origin.has(round.branch)).toBe(false);
+        expect(round.from).toMatchObject({ type: "worktree", baseRef: "main" });
+      }
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
@@ -740,7 +786,7 @@ it.effect(
                   state: landed ? "merged" : "open",
                   mergeability: "mergeable",
                   url: PULL_REQUEST,
-                  headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+                  headBranch: taskBranch(task, 0),
                   checks: [{ name: "test", status: ci, description: null, url: null }],
                 }) as never,
             ),
@@ -836,7 +882,7 @@ it.effect(
                   state: landed ? "merged" : "open",
                   mergeability: "mergeable",
                   url: PULL_REQUEST,
-                  headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+                  headBranch: taskBranch(task, 0),
                   checks: [{ name: "test", status: "success", description: null, url: null }],
                 }) as never,
             ),
@@ -906,7 +952,7 @@ const mergeableForge = (task: FactoryTasks.Task, landed: { merged: boolean }) =>
               url: PULL_REQUEST,
               workspaceRoot: "/repo",
               baseBranch: "main",
-              headBranch: `factory/${FactoryTasks.displayKey(task)}`,
+              headBranch: taskBranch(task, 0),
               checks: [{ name: "test", status: "success", description: null, url: null }],
             }) as never,
         ),
@@ -955,7 +1001,7 @@ it.effect("a merge with main that fails its check goes back for a fix round, the
       {
         checkout: "/repo",
         base: "main",
-        head: `factory/${FactoryTasks.displayKey(task)}`,
+        head: taskBranch(task, 0),
         command: 'vp i && vp run typecheck && vp run check:changed "$BASE"',
       },
       expect.anything(),
@@ -1703,8 +1749,7 @@ it.effect(
           const verifying = input.prompt.includes("`verify` skill");
           return Effect.as(
             !reviewing && key === FactoryTasks.displayKey(children[0]!)
-              ? // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- runFactory advances the TestClock forever, so this build outlasts its 1-minute slow line.
-                Effect.sleep("5 minutes")
+              ? Effect.sleep("5 minutes")
               : Effect.void,
             {
               ending: "completed" as const,
@@ -1736,7 +1781,12 @@ it.effect(
               mergeability: "mergeable",
               url,
               headBranch:
-                url === urlOf(epicKey) ? epicBranch : `factory/T3-${url.split("/").pop()}`,
+                url === urlOf(epicKey)
+                  ? epicBranch
+                  : taskBranch(
+                      children.find((child) => urlOf(FactoryTasks.displayKey(child)) === url)!,
+                      0,
+                    ),
               checks: [{ name: "test", status: "success", description: null, url: null }],
             } as never);
           },
