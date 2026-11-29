@@ -106,7 +106,7 @@ const depsOver = (
   enabledProjects: Effect.map(Ref.get(settings), enabledProjects),
   projectSettings: (project) =>
     Effect.map(Ref.get(settings), (all) => factoryProjectSettingsOf(all, project)),
-  settle: (thread) => Effect.sync(() => void settled.push(thread)),
+  settle: (thread) => Effect.sync(() => settled.push(thread) > 0),
   baseTouchedSinceFork,
   ensureBranch,
   intake: [],
@@ -1710,6 +1710,42 @@ it.effect("a task dropped while its run builds settles that run's threads", () =
     expect((yield* tasks.get(task.id)).state).toBe("dropped");
     expect(settled.map((thread) => thread.threadId)).toEqual(["thread-build/1", "thread-build/2"]);
   }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect(
+  "a task that reaches Needs you settles its threads, and a later tick settles one still busy",
+  () =>
+    Effect.gen(function* () {
+      const { tasks, settings } = yield* placementTask;
+      const settled: Array<AgentThread> = [];
+      const busy = new Set(["thread-build/2"]);
+      const deps: FactoryDeps = {
+        ...depsOver(tasks, settings),
+        settle: (thread) =>
+          Effect.sync(() => !busy.has(thread.threadId) && settled.push(thread) > 0),
+      };
+
+      yield* runFactory(
+        deps,
+        Effect.gen(function* () {
+          yield* startedBy(yield* tickAt(0));
+          yield* waitAsked((yield* taskRun).runId, 1);
+          expect(settled.map((thread) => thread.threadId)).toEqual(["thread-build/1"]);
+
+          yield* startedBy(yield* tickAt(1));
+          expect(settled.map((thread) => thread.threadId)).toEqual(["thread-build/1"]);
+
+          busy.clear();
+          yield* startedBy(yield* tickAt(2));
+        }),
+        { agents: scripted(() => GAVE_UP) },
+      );
+
+      expect(settled.map((thread) => thread.threadId)).toEqual([
+        "thread-build/1",
+        "thread-build/2",
+      ]);
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
 it.effect("a task dropped and revived just as its old run moves it goes to a fresh run", () =>
