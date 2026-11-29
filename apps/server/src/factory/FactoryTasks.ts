@@ -213,7 +213,12 @@ export class FactoryTasks extends Context.Service<
      * the thread that filed the epic.
      */
     readonly bySource: Effect.Effect<
-      ReadonlyArray<{ readonly threadId: string; readonly tasks: ReadonlyArray<Task> }>,
+      ReadonlyArray<{
+        readonly threadId: string;
+        /** Unset is this machine. */
+        readonly environmentId: string | undefined;
+        readonly tasks: ReadonlyArray<Task>;
+      }>,
       TaskStoreError
     >;
     readonly update: (id: TaskId, patch: TaskPatch, by: Actor) => Effect.Effect<Task, TaskError>;
@@ -271,6 +276,10 @@ const TaskRow = Schema.Struct({
   comment_count: Schema.Int,
 });
 const decodeTaskRow = Schema.decodeUnknownSync(TaskRow);
+
+type Source = { readonly threadId: string; readonly environmentId: string | undefined };
+const sourceKey = (source: Source) =>
+  JSON.stringify([source.environmentId ?? null, source.threadId]);
 const decodeChainRow = Schema.decodeUnknownSync(
   Schema.Struct({
     id: Schema.Int,
@@ -567,13 +576,14 @@ const make = Effect.gen(function* () {
     withAncestors: ReadonlyMap<number, Pick<Task, "parent" | "author">>,
     id: number,
   ) => {
-    let source: string | null = null;
+    let source: Source | null = null;
     for (
       let at = withAncestors.get(id);
       at !== undefined;
       at = at.parent === null ? undefined : withAncestors.get(at.parent)
     ) {
-      if (at.author.kind === "agent") source = at.author.threadId;
+      if (at.author.kind === "agent")
+        source = { threadId: at.author.threadId, environmentId: at.author.environmentId };
     }
     return source;
   };
@@ -606,7 +616,7 @@ const make = Effect.gen(function* () {
         return source === null ? [] : [{ source, root: rootOf(id) }];
       });
     if (open.length === 0) return [];
-    const sources = new Set(open.map((task) => task.source));
+    const sources = new Set(open.map((task) => sourceKey(task.source)));
     const roots = new Set(open.map((task) => task.root));
     const rows = yield* sql`
       WITH RECURSIVE down(id) AS (
@@ -617,13 +627,17 @@ const make = Effect.gen(function* () {
     `.pipe(failed("bySource"));
     const found = rows.map(toTask);
     const all = new Map(found.map((task) => [task.id as number, task]));
-    const groups = new Map<string, Array<Task>>();
+    const groups = new Map<string, Source & { tasks: Array<Task> }>();
     for (const task of found) {
       const source = sourceOf(all, task.id);
-      if (source === null || !sources.has(source)) continue;
-      groups.set(source, [...(groups.get(source) ?? []), task]);
+      if (source === null) continue;
+      const key = sourceKey(source);
+      if (!sources.has(key)) continue;
+      const group = groups.get(key) ?? { ...source, tasks: [] };
+      group.tasks.push(task);
+      groups.set(key, group);
     }
-    return [...groups].map(([threadId, tasks]) => ({ threadId, tasks }));
+    return [...groups.values()];
   });
 
   const create: FactoryTasks["Service"]["create"] = Effect.fn("FactoryTasks.create")(

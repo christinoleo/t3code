@@ -70,12 +70,19 @@ const CAPABILITIES: IssueCapabilities = {
 const VIEWER = "you";
 const BY_VIEWER: Actor = { kind: "person", name: VIEWER };
 
-/** A thread filing through T3's MCP tools is the task's source, which its work groups under. */
+/**
+ * A thread filing through T3's MCP tools is the task's source, which its work groups under,
+ * including a linked machine's thread calling over its peer link.
+ */
 const filer = Effect.map(
   Effect.serviceOption(McpInvocationContext.McpInvocationContext),
   (scope): Actor => {
-    const thread = Option.getOrUndefined(scope)?.thread;
-    return thread === undefined ? BY_VIEWER : { kind: "agent", threadId: thread.threadId };
+    const { thread, client } = Option.getOrUndefined(scope) ?? {};
+    if (thread !== undefined) return { kind: "agent", threadId: thread.threadId };
+    const sender = client?.senderThread;
+    return sender === undefined
+      ? BY_VIEWER
+      : { kind: "agent", threadId: sender.threadId, environmentId: sender.environmentId };
   },
 );
 

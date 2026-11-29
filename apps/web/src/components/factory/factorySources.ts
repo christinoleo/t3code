@@ -3,62 +3,69 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   type EnvironmentId,
   type FactorySources,
+  type FactorySourceThread,
   factoryThreadState,
   type ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { useEnvironmentQuerySelector } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useConnectedEnvironmentIds } from "../../state/environments";
 
 const NONE: FactorySources = [];
 
-const sourcesAtom = (environmentId: EnvironmentId) =>
-  serverEnvironment.factorySources({ environmentId, input: {} });
-
-function useSourcesAtomIfWorkflowsEnabled(environmentId: EnvironmentId) {
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  return settings?.workflowsEnabled === true ? sourcesAtom(environmentId) : null;
-}
-
-export function useFactorySourceThread(environmentId: EnvironmentId, threadId: ThreadId) {
-  return useEnvironmentQuerySelector(
-    useSourcesAtomIfWorkflowsEnabled(environmentId),
-    (result) =>
-      AsyncResult.getOrElse(result, () => NONE).find((source) => source.threadId === threadId) ??
-      null,
-  );
-}
-
-export function useFactoryThreadState(environmentId: EnvironmentId, threadId: ThreadId) {
-  return useEnvironmentQuerySelector(useSourcesAtomIfWorkflowsEnabled(environmentId), (result) =>
-    factoryThreadState(
-      AsyncResult.getOrElse(result, () => NONE),
-      threadId,
-    ),
-  );
-}
-
-const openThreadKeysAcross = Atom.family((environmentIdsKey: string) => {
+/** Every connected factory's sources: a thread may file into a factory on another machine. */
+const sourcesAcross = Atom.family((environmentIdsKey: string) => {
   const environmentIds = JSON.parse(environmentIdsKey) as EnvironmentId[];
   return Atom.make(
-    (get): ReadonlySet<string> =>
-      new Set(
+    (get): ReadonlyMap<string, FactorySourceThread> =>
+      new Map(
         environmentIds
           .filter(
             (environmentId) =>
               get(serverEnvironment.settingsValueAtom(environmentId))?.workflowsEnabled === true,
           )
           .flatMap((environmentId) =>
-            AsyncResult.getOrElse(get(sourcesAtom(environmentId)), () => NONE).map((source) =>
-              scopedThreadKey(scopeThreadRef(environmentId, source.threadId)),
+            AsyncResult.getOrElse(
+              get(serverEnvironment.factorySources({ environmentId, input: {} })),
+              () => NONE,
+            ).map(
+              (source) =>
+                [
+                  scopedThreadKey(scopeThreadRef(source.environmentId, source.threadId)),
+                  source,
+                ] as const,
             ),
           ),
       ),
-  ).pipe(Atom.withLabel(`factory:open-thread-keys:${environmentIdsKey}`));
+  ).pipe(Atom.withLabel(`factory:sources:${environmentIdsKey}`));
 });
 
+const threadKeysAcross = Atom.family((environmentIdsKey: string) =>
+  Atom.make(
+    (get): ReadonlySet<string> => new Set(get(sourcesAcross(environmentIdsKey)).keys()),
+  ).pipe(Atom.withLabel(`factory:thread-keys:${environmentIdsKey}`)),
+);
+
+const useEnvironmentIdsKey = () => JSON.stringify(useConnectedEnvironmentIds());
+
+function useSourcesAcross() {
+  return sourcesAcross(useEnvironmentIdsKey());
+}
+
+export function useFactorySourceThread(environmentId: EnvironmentId, threadId: ThreadId) {
+  return useAtomValue(
+    useSourcesAcross(),
+    (sources) => sources.get(scopedThreadKey(scopeThreadRef(environmentId, threadId))) ?? null,
+  );
+}
+
+export function useFactoryThreadState(environmentId: EnvironmentId, threadId: ThreadId) {
+  return useAtomValue(useSourcesAcross(), (sources) =>
+    factoryThreadState(sources.get(scopedThreadKey(scopeThreadRef(environmentId, threadId)))),
+  );
+}
+
 export function useFactoryThreadKeys(): ReadonlySet<string> {
-  return useAtomValue(openThreadKeysAcross(JSON.stringify(useConnectedEnvironmentIds())));
+  return useAtomValue(threadKeysAcross(useEnvironmentIdsKey()));
 }

@@ -351,7 +351,7 @@ describe("TaskTracker", () => {
   );
 
   it.effect(
-    "lists the viewer's own tasks in full pages, the ones their agents filed included",
+    "lists the viewer's own tasks in full pages, the ones their agents on any machine filed included",
     () =>
       Effect.gen(function* () {
         const { api, tasks } = yield* tracker;
@@ -380,6 +380,31 @@ describe("TaskTracker", () => {
             client: undefined,
           }),
         );
+        yield* file("Filed over a peer link").pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId: ENVIRONMENT,
+            capabilities: new Set(["issues"] as const),
+            issuedAt: 0,
+            requestNamespace: "test",
+            thread: undefined,
+            client: {
+              sessionId: "link-session",
+              label: "omarchy",
+              access: "full-access",
+              linked: true,
+              senderThread: {
+                environmentId: EnvironmentId.make("env-omarchy"),
+                threadId: ThreadId.make("thread-far"),
+                title: "Far thread",
+              },
+            },
+          }),
+        );
+        expect((yield* tasks.get(FactoryTasks.TaskId.make(3))).author).toEqual({
+          kind: "agent",
+          threadId: "thread-far",
+          environmentId: "env-omarchy",
+        });
         for (const title of ["Filed by the factory", "Also the factory's"]) {
           yield* tasks.create({ scope: "alpha", title, body: "" }, FACTORY);
         }
@@ -402,11 +427,13 @@ describe("TaskTracker", () => {
           });
         const page = yield* listed();
         const rest = yield* listed(page.nextCursor!);
-        expect([...page.items, ...rest.items].map((issue) => issue.title)).toEqual([
+        const last = yield* listed(rest.nextCursor!);
+        expect([...page.items, ...rest.items, ...last.items].map((issue) => issue.title)).toEqual([
+          "Filed over a peer link",
           "Filed by my agent",
           "Mine",
         ]);
-        expect(rest.nextCursor).toBeNull();
+        expect(last.nextCursor).toBeNull();
       }).pipe(Effect.provide(layer)),
   );
 

@@ -90,6 +90,8 @@ export type FactorySourceTask = typeof FactorySourceTask.Type;
  */
 export const FactorySourceThread = Schema.Struct({
   threadId: ThreadId,
+  /** The filing thread's machine, which may differ from the factory's. */
+  environmentId: EnvironmentId,
   tasks: Schema.Array(FactorySourceTask),
 });
 export type FactorySourceThread = typeof FactorySourceThread.Type;
@@ -99,12 +101,10 @@ export type FactorySources = typeof FactorySources.Type;
 
 /** What a thread's row shows of the factory work it filed; null when none of it is open. */
 export const factoryThreadState = (
-  sources: FactorySources,
-  threadId: string,
+  source: FactorySourceThread | undefined,
 ): "open" | "needs-you" | null => {
-  const group = sources.find((source) => source.threadId === threadId);
-  if (group === undefined) return null;
-  return group.tasks.some((task) => task.state === "needs-you") ? "needs-you" : "open";
+  if (source === undefined) return null;
+  return source.tasks.some((task) => task.state === "needs-you") ? "needs-you" : "open";
 };
 
 /** A call a worker made on its own, kept on the task for audit. */

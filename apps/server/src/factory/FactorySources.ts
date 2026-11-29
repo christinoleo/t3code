@@ -54,6 +54,8 @@ const make = Effect.gen(function* () {
           `.pipe(Effect.mapError((cause) => new TaskStoreError({ operation: "sources", cause })));
     return groups.map((group) => ({
       threadId: ThreadId.make(group.threadId),
+      environmentId:
+        group.environmentId === undefined ? here : EnvironmentId.make(group.environmentId),
       tasks: group.tasks.map((task) => {
         const key = taskRunKey({ task: task.id, generation: task.generation });
         return {
