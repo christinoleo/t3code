@@ -1,16 +1,18 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
-import type {
-  EnvironmentId,
-  FactorySourceTask,
-  FactoryWorker,
-  ScopedThreadRef,
-  TaskState,
-  ThreadId,
+import {
+  type EnvironmentId,
+  type FactorySourceTask,
+  type FactoryWorker,
+  type ScopedThreadRef,
+  TASK_STATES,
+  type TaskState,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { BotIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread } from "../../lib/sideChatPane";
@@ -18,8 +20,10 @@ import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { useWorkflowThreadOpen } from "../workflows/useWorkflowThreadOpen";
 import { useFactorySourceThread } from "./factorySources";
 
@@ -37,20 +41,54 @@ export function ThreadFactorySection(props: {
   readonly threadId: ThreadId;
 }) {
   const gt = useGT();
+  const [doneExpanded, setDoneExpanded] = useState(false);
   const source = useFactorySourceThread(props.environmentId, props.threadId);
   if (source === null) return null;
   const panelRef = scopeThreadRef(props.environmentId, props.threadId);
+  const open = source.tasks.filter((task) => TASK_STATES[task.state].category === "open");
+  const finished = source.tasks.filter((task) => TASK_STATES[task.state].category === "closed");
+  const doneLabel = gt("Done", { $context: "factory section: group of finished tasks" });
   return (
     <ThreadDetailsSection
       headingId="thread-details-factory-heading"
       title={gt("Factory", { $context: "thread details section: work this thread filed" })}
       data-thread-factory-panel
     >
-      <ul className="m-0 max-h-[min(28rem,55dvh)] list-none overflow-y-auto p-0">
-        {source.tasks.map((task) => (
-          <FactoryTaskRow key={task.key} task={task} panelRef={panelRef} />
-        ))}
-      </ul>
+      <div className="max-h-[min(28rem,55dvh)] overflow-y-auto">
+        <ul className="m-0 list-none p-0">
+          {open.map((task) => (
+            <FactoryTaskRow key={task.key} task={task} panelRef={panelRef} />
+          ))}
+        </ul>
+        {finished.length === 0 ? null : (
+          <>
+            <CollapsibleSectionHeader
+              variant="panel"
+              expanded={doneExpanded}
+              aria-label={
+                doneExpanded
+                  ? gt("Collapse {label}", { label: doneLabel })
+                  : gt("Expand {label}", { label: doneLabel })
+              }
+              onClick={() => setDoneExpanded((value) => !value)}
+              accessory={
+                <span className="shrink-0 text-2xs font-normal tabular-nums">
+                  {finished.length}
+                </span>
+              }
+            >
+              {doneLabel}
+            </CollapsibleSectionHeader>
+            {doneExpanded ? (
+              <ul className="m-0 list-none p-0">
+                {finished.map((task) => (
+                  <FactoryTaskRow key={task.key} task={task} panelRef={panelRef} />
+                ))}
+              </ul>
+            ) : null}
+          </>
+        )}
+      </div>
     </ThreadDetailsSection>
   );
 }
@@ -60,6 +98,7 @@ function FactoryTaskRow(props: {
   readonly panelRef: ScopedThreadRef;
 }) {
   const m = useMessages();
+  const gt = useGT();
   const { task } = props;
   const needsYou = task.state === "needs-you";
   return (
@@ -77,8 +116,29 @@ function FactoryTaskRow(props: {
           {m(STATE_WORDS[task.state])}
         </span>
       </div>
-      {task.workers.length === 0 ? null : (
+      {task.workers.length === 0 && task.pullRequest === undefined ? null : (
         <ul className="m-0 list-none ps-4 pe-0">
+          {task.pullRequest === undefined ? null : (
+            <li className="flex h-8 items-center rounded-lg">
+              <ThreadDetailsControl
+                size="sm"
+                variant="ghost"
+                part="row"
+                render={<a href={task.pullRequest} target="_blank" rel="noopener noreferrer" />}
+              >
+                <PullRequestGlyph.pullRequest
+                  aria-hidden
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate text-left text-sm text-foreground/85">
+                  {gt("Pull request")}
+                </span>
+                <span className="max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground">
+                  {pullRequestNumber(task.pullRequest)}
+                </span>
+              </ThreadDetailsControl>
+            </li>
+          )}
           {task.workers.map((worker) => (
             <FactoryWorkerRow
               key={`${worker.environmentId}:${worker.threadId}`}
@@ -91,6 +151,11 @@ function FactoryTaskRow(props: {
     </li>
   );
 }
+
+const pullRequestNumber = (url: string) => {
+  const number = /\/pull\/(\d+)/.exec(url)?.[1];
+  return number === undefined ? null : `#${number}`;
+};
 
 function FactoryWorkerRow(props: {
   readonly worker: FactoryWorker;

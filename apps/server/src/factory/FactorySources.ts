@@ -45,8 +45,12 @@ const make = Effect.gen(function* () {
             readonly status: string;
             readonly thread_id: string;
             readonly environment_id: string | null;
+            readonly pull_request: string | null;
           }>`
-            SELECT r.idempotency_key, s.name, s.status, s.thread_id, s.environment_id
+            SELECT r.idempotency_key, s.name, s.status, s.thread_id, s.environment_id,
+              CASE WHEN json_valid(s.result_json)
+                AND json_extract(s.result_json, '$.outcome') = 'pull-request'
+              THEN json_extract(s.result_json, '$.url') END AS pull_request
             FROM workflow_runs r JOIN workflow_steps s ON s.run_id = r.run_id
             WHERE r.workflow = ${TASK_WORKFLOW} AND r.idempotency_key IN ${sql.in(keys)}
               AND s.kind = 'agent' AND s.thread_id IS NOT NULL
@@ -58,20 +62,21 @@ const make = Effect.gen(function* () {
         group.environmentId === undefined ? here : EnvironmentId.make(group.environmentId),
       tasks: group.tasks.map((task) => {
         const key = taskRunKey({ task: task.id, generation: task.generation });
+        const run = steps.filter((step) => step.idempotency_key === key);
+        const pullRequest = run.findLast((step) => step.pull_request !== null)?.pull_request;
         return {
           key: displayKey(task),
           title: task.title,
           state: task.state,
           url: task.url,
-          workers: steps
-            .filter((step) => step.idempotency_key === key)
-            .map((step) => ({
-              threadId: ThreadId.make(step.thread_id),
-              environmentId:
-                step.environment_id === null ? here : EnvironmentId.make(step.environment_id),
-              step: step.name,
-              running: step.status === "running",
-            })),
+          ...(pullRequest == null ? {} : { pullRequest }),
+          workers: run.map((step) => ({
+            threadId: ThreadId.make(step.thread_id),
+            environmentId:
+              step.environment_id === null ? here : EnvironmentId.make(step.environment_id),
+            step: step.name,
+            running: step.status === "running",
+          })),
         };
       }),
     }));

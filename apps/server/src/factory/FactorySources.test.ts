@@ -33,95 +33,150 @@ const agent = (threadId: string) => ({ kind: "agent", threadId }) as const;
 const FACTORY = { kind: "factory", runId: "run-1" } as const;
 
 describe("FactorySources", () => {
-  it.effect("groups an epic's work at the thread that filed it, with each task's workers", () =>
-    Effect.gen(function* () {
-      const tasks = yield* FactoryTasks.FactoryTasks;
-      const store = yield* WorkflowStore.WorkflowStore;
-      const sources = yield* FactorySources.FactorySources;
-      const file = (title: string, by: Parameters<typeof tasks.create>[1], parent?: number) =>
-        tasks.create(
-          {
-            scope: "alpha",
-            title,
-            body: "",
-            ...(parent === undefined ? {} : { parent: FactoryTasks.TaskId.make(parent) }),
-          },
-          by,
-        );
-      const earlier = yield* file("Shipped last week", agent("thread-lead"));
-      yield* tasks.transition(earlier.id, "dropped", FACTORY);
-      const epic = yield* file("Epic", agent("thread-lead"));
-      const split = yield* file("Split part", agent("thread-worker"), epic.id);
-      const done = yield* file("Done part", FACTORY, epic.id);
-      yield* tasks.transition(done.id, "dropped", FACTORY);
-      const finished = yield* file("Finished alone", agent("thread-idle"));
-      yield* tasks.transition(finished.id, "dropped", FACTORY);
-      yield* file("Filed by hand", { kind: "person", name: "Leo" });
-      const linked = yield* file("Filed from a linked machine", {
-        ...agent("thread-lead"),
-        environmentId: "env-omarchy",
-      });
-
-      const runId = "run-split";
-      yield* store.runStarted({
-        runId,
-        workflow: TASK_WORKFLOW,
-        version: 1,
-        engineTag: `${TASK_WORKFLOW}@1`,
-        idempotencyKey: taskRunKey({ task: split.id, generation: split.generation }),
-        input: {},
-      });
-      yield* store.stepStarted(runId, "build/1", "agent");
-      yield* store.stepThread(runId, "build/1", "thread-build", null, "turn-1");
-      yield* store.stepEnded(runId, "build/1", "completed", null);
-      yield* store.stepStarted(runId, "review/1", "agent");
-      yield* store.stepThread(runId, "review/1", "thread-review", "env-linked", "turn-2");
-      yield* store.stepStarted(runId, "settings", "step");
-
-      expect(yield* sources.read).toEqual([
-        {
-          threadId: "thread-lead",
-          environmentId: HERE,
-          tasks: [
-            { key: "T3-2", title: "Epic", state: "ready", url: epic.url, workers: [] },
+  it.effect(
+    "groups all the work a thread filed at it, with each task's workers and pull request",
+    () =>
+      Effect.gen(function* () {
+        const tasks = yield* FactoryTasks.FactoryTasks;
+        const store = yield* WorkflowStore.WorkflowStore;
+        const sources = yield* FactorySources.FactorySources;
+        const file = (title: string, by: Parameters<typeof tasks.create>[1], parent?: number) =>
+          tasks.create(
             {
-              key: "T3-3",
-              title: "Split part",
-              state: "ready",
-              url: split.url,
-              workers: [
-                { threadId: "thread-build", environmentId: HERE, step: "build/1", running: false },
-                {
-                  threadId: "thread-review",
-                  environmentId: "env-linked",
-                  step: "review/1",
-                  running: true,
-                },
-              ],
+              scope: "alpha",
+              title,
+              body: "",
+              ...(parent === undefined ? {} : { parent: FactoryTasks.TaskId.make(parent) }),
             },
-            { key: "T3-4", title: "Done part", state: "dropped", url: done.url, workers: [] },
-          ],
-        },
-        {
-          threadId: "thread-lead",
+            by,
+          );
+        const earlier = yield* file("Shipped last week", agent("thread-lead"));
+        yield* tasks.transition(earlier.id, "dropped", FACTORY);
+        const epic = yield* file("Epic", agent("thread-lead"));
+        const split = yield* file("Split part", agent("thread-worker"), epic.id);
+        const done = yield* file("Done part", FACTORY, epic.id);
+        yield* tasks.transition(done.id, "dropped", FACTORY);
+        const finished = yield* file("Finished alone", agent("thread-idle"));
+        yield* tasks.transition(finished.id, "dropped", FACTORY);
+        yield* file("Filed by hand", { kind: "person", name: "Leo" });
+        const linked = yield* file("Filed from a linked machine", {
+          ...agent("thread-lead"),
           environmentId: "env-omarchy",
-          tasks: [
-            {
-              key: "T3-7",
-              title: "Filed from a linked machine",
-              state: "ready",
-              url: linked.url,
-              workers: [],
-            },
-          ],
-        },
-      ]);
+        });
 
-      yield* tasks.transition(split.id, "dropped", FACTORY);
-      yield* tasks.transition(epic.id, "dropped", FACTORY);
-      yield* tasks.transition(linked.id, "dropped", FACTORY);
-      expect(yield* sources.read).toEqual([]);
-    }).pipe(Effect.provide(layer)),
+        const runId = "run-split";
+        yield* store.runStarted({
+          runId,
+          workflow: TASK_WORKFLOW,
+          version: 1,
+          engineTag: `${TASK_WORKFLOW}@1`,
+          idempotencyKey: taskRunKey({ task: split.id, generation: split.generation }),
+          input: {},
+        });
+        yield* store.stepStarted(runId, "build/1", "agent");
+        yield* store.stepThread(runId, "build/1", "thread-build", null, "turn-1");
+        yield* store.stepEnded(runId, "build/1", "completed", null);
+        yield* store.stepResult(runId, "build/1", {
+          outcome: "pull-request",
+          url: "https://github.com/acme/app/pull/9",
+          decisions: [],
+        });
+        yield* store.stepStarted(runId, "review/1", "agent");
+        yield* store.stepEnded(runId, "review/1", "completed", null);
+        yield* store.stepResult(runId, "review/1", { outcome: "approved" });
+        yield* store.stepStarted(runId, "review/2", "agent");
+        yield* store.stepThread(runId, "review/2", "thread-review", "env-linked", "turn-3");
+        yield* store.stepThread(runId, "review/1", "thread-review", "env-linked", "turn-2");
+        yield* store.stepStarted(runId, "settings", "step");
+
+        expect(yield* sources.read).toEqual([
+          {
+            threadId: "thread-lead",
+            environmentId: HERE,
+            tasks: [
+              {
+                key: "T3-1",
+                title: "Shipped last week",
+                state: "dropped",
+                url: earlier.url,
+                workers: [],
+              },
+              { key: "T3-2", title: "Epic", state: "ready", url: epic.url, workers: [] },
+              {
+                key: "T3-3",
+                title: "Split part",
+                state: "ready",
+                url: split.url,
+                pullRequest: "https://github.com/acme/app/pull/9",
+                workers: [
+                  {
+                    threadId: "thread-build",
+                    environmentId: HERE,
+                    step: "build/1",
+                    running: false,
+                  },
+                  {
+                    threadId: "thread-review",
+                    environmentId: "env-linked",
+                    step: "review/1",
+                    running: false,
+                  },
+                  {
+                    threadId: "thread-review",
+                    environmentId: "env-linked",
+                    step: "review/2",
+                    running: true,
+                  },
+                ],
+              },
+              { key: "T3-4", title: "Done part", state: "dropped", url: done.url, workers: [] },
+            ],
+          },
+          {
+            threadId: "thread-idle",
+            environmentId: HERE,
+            tasks: [
+              {
+                key: "T3-5",
+                title: "Finished alone",
+                state: "dropped",
+                url: finished.url,
+                workers: [],
+              },
+            ],
+          },
+          {
+            threadId: "thread-lead",
+            environmentId: "env-omarchy",
+            tasks: [
+              {
+                key: "T3-7",
+                title: "Filed from a linked machine",
+                state: "ready",
+                url: linked.url,
+                workers: [],
+              },
+            ],
+          },
+        ]);
+
+        yield* tasks.transition(split.id, "dropped", FACTORY);
+        yield* tasks.transition(epic.id, "dropped", FACTORY);
+        yield* tasks.transition(linked.id, "dropped", FACTORY);
+        yield* TestClock.adjust("6 days");
+        expect((yield* sources.read).map((source) => source.threadId)).toEqual([
+          "thread-lead",
+          "thread-idle",
+          "thread-lead",
+        ]);
+        yield* TestClock.adjust("2 days");
+        expect(yield* sources.read).toEqual([]);
+
+        yield* file("Next week's work", agent("thread-lead"));
+        expect(
+          (yield* sources.read).map((source) => source.tasks.map((task) => task.title)),
+        ).toEqual([["Next week's work"]]);
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect("lists work no thread filed under no thread once it is past Ready", () =>

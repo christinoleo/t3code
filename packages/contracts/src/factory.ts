@@ -79,14 +79,16 @@ export const FactorySourceTask = Schema.Struct({
   title: Schema.String,
   state: TaskState,
   url: Schema.String,
+  /** The latest pull request its workers opened. */
+  pullRequest: Schema.optionalKey(Schema.String),
   /** Oldest first. */
   workers: Schema.Array(FactoryWorker),
 });
 export type FactorySourceTask = typeof FactorySourceTask.Type;
 
 /**
- * The factory work an agent thread filed, while any of it is open: an epic's children count as
- * filed by whoever filed the epic. Closed tasks are listed beside their open siblings.
+ * The factory work an agent thread filed: its open tasks, those closed in the last week, and the
+ * rest of any tree still open. An epic's children count as filed by whoever filed the epic.
  * A null `threadId` holds the work no thread filed, past Ready, and none of it closed.
  */
 export const FactorySourceThread = Schema.Struct({
