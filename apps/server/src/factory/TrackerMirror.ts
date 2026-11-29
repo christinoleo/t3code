@@ -25,7 +25,10 @@ import {
 } from "./FactoryTasks.ts";
 import { isOpen } from "./taskModel.ts";
 
-export type MirrorIssues = Pick<IssueService["Service"], "list" | "detail" | "comment" | "update">;
+export type MirrorIssues = Pick<
+  IssueService["Service"],
+  "list" | "detail" | "comment" | "update" | "setState"
+>;
 
 const FACTORY_AUTHOR_MARK = "<!-- t3-factory -->";
 const STATE_LABEL_PREFIX = "factory/";
@@ -230,6 +233,35 @@ const commentFor = (task: Task, entry: TaskEntry): string | null => {
   }
 };
 
+// GitHub spells a reason `not-planned`, the task states `not planned`.
+const sameReason = (a: string | undefined, b: string) =>
+  a !== undefined && a.toLowerCase().replaceAll(/[\s_-]+/g, " ") === b;
+
+const issueStateFor = (task: Task, detail: IssueDetail, reopenable: boolean) => {
+  const wanted = TASK_STATES[task.state];
+  if (wanted.category === detail.state.category) return undefined;
+  if (wanted.category === "open") {
+    return reopenable ? detail.states.find((state) => state.category === "open") : undefined;
+  }
+  return detail.states.find(
+    (state) => state.category === "closed" && sameReason(state.closeReason, wanted.closeReason),
+  );
+};
+
+const issueMove = Effect.fnUntraced(function* (task: Task, detail: IssueDetail) {
+  const seen = seenOf(task);
+  const was = Option.getOrUndefined(yield* seen.get);
+  const reopenable = was?.wasOpen === false;
+  const state = issueStateFor(task, detail, reopenable);
+  if (state === undefined) return undefined;
+  const recordOwnMove = seen.set({
+    commentsAfter: task.createdAt,
+    ...was,
+    wasOpen: state.category === "open",
+  });
+  return { state, recordOwnMove };
+});
+
 const issueKey = (ref: Pick<IssueRef, "scope" | "key">) => `${ref.scope} ${ref.key}`;
 
 const sameTrackerTasks = (ref: IssueRef, mirrored: ReadonlyArray<Mirrored>) =>
@@ -426,10 +458,18 @@ export const send = Effect.fn("TrackerMirror.send")(function* (
           yield* issues.comment({ ...external.ref, body: `${FACTORY_AUTHOR_MARK}\n${body}` });
         yield* tasks.markMirrored(task.id, { entryId: entry.id });
       }
-      if (updated) {
-        if (linked !== undefined) yield* linksOf(task).set(linked.links);
-        yield* tasks.markMirrored(task.id, { revision: task.revision });
-      }
+      const move = writable ? yield* issueMove(task, detail) : undefined;
+      const moved =
+        move === undefined
+          ? true
+          : yield* issues.setState({ ...external.ref, state: move.state.name }).pipe(
+              Effect.andThen(move.recordOwnMove),
+              Effect.as(true),
+              logFailureAndContinue("open or close an issue", { task: task.id }),
+              Effect.map((done) => done === true),
+            );
+      if (updated && linked !== undefined) yield* linksOf(task).set(linked.links);
+      if (updated && moved) yield* tasks.markMirrored(task.id, { revision: task.revision });
     }).pipe(logFailureAndContinue("mirror a task to its issue", { task: task.id }));
   }
 });
