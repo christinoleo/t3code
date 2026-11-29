@@ -12,6 +12,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
+import { useFactoryThreadState } from "../../state/factory";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -28,6 +29,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type FactoryThreadState,
   type EnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -219,16 +221,38 @@ function ThreadListV2Duration(props: {
   );
 }
 
+const FACTORY_STATUS_LABEL: Record<FactoryThreadState, StatusLabel> = {
+  open: {
+    label: msg("Factory"),
+    icon: "wrench.and.screwdriver",
+    className: "text-adaptive-blue-600-400",
+    iconTintClassName: "accent-adaptive-blue-600-400",
+  },
+  "needs-you": {
+    label: msg("Needs you", { $context: "factory task state" }),
+    icon: "wrench.and.screwdriver",
+    className: "text-warning-foreground",
+    iconTintClassName: "accent-warning-foreground",
+  },
+};
+
 /** The status a row with `status` shows, or undefined when it shows none. */
 export function threadRowStatusLabel(
   status: ThreadListV2Status,
-  options: { readonly goalActive: boolean; readonly unread: boolean },
+  options: {
+    readonly goalActive: boolean;
+    readonly unread: boolean;
+    /** Ranks below the thread's own run, and above an unseen finish, as on web. */
+    readonly factory?: FactoryThreadState | null;
+  },
 ): StatusLabel | undefined {
   const label = STATUS_LABEL_BY_STATUS[status];
   if (label && status === "working" && options.goalActive) {
     return { ...label, label: msg("Goal", { $context: "thread status, working toward a goal" }) };
   }
-  return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
+  if (label) return label;
+  if (options.factory) return FACTORY_STATUS_LABEL[options.factory];
+  return options.unread ? DONE_STATUS_LABEL : undefined;
 }
 
 export type ThreadRowStatusValue =
@@ -987,9 +1011,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
+  const factory = useFactoryThreadState(thread.environmentId, thread.id);
   const statusEntry = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",
     unread: isUnread,
+    factory,
   });
   const statusLabel = statusEntry && {
     ...statusEntry,

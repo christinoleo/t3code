@@ -1,11 +1,14 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
+  factoryPullRequestNumber,
+  groupFactoryTasks,
+} from "@t3tools/client-runtime/state/factory";
+import {
   type EnvironmentId,
   type FactorySourceTask,
   type FactoryWorker,
   type ScopedThreadRef,
-  TASK_STATES,
   type TaskState,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -45,8 +48,7 @@ export function ThreadFactorySection(props: {
   const source = useFactorySourceThread(props.environmentId, props.threadId);
   if (source === null) return null;
   const panelRef = scopeThreadRef(props.environmentId, props.threadId);
-  const open = source.tasks.filter((task) => TASK_STATES[task.state].category === "open");
-  const finished = source.tasks.filter((task) => TASK_STATES[task.state].category === "closed");
+  const { open, finished } = groupFactoryTasks(source.tasks);
   const doneLabel = gt("Done", { $context: "factory section: group of finished tasks" });
   return (
     <ThreadDetailsSection
@@ -134,7 +136,7 @@ function FactoryTaskRow(props: {
                   {gt("Pull request")}
                 </span>
                 <span className="max-w-1/2 shrink-0 truncate text-2xs text-muted-foreground">
-                  {pullRequestNumber(task.pullRequest)}
+                  {factoryPullRequestNumber(task.pullRequest)}
                 </span>
               </ThreadDetailsControl>
             </li>
@@ -151,11 +153,6 @@ function FactoryTaskRow(props: {
     </li>
   );
 }
-
-const pullRequestNumber = (url: string) => {
-  const number = /\/pull\/(\d+)/.exec(url)?.[1];
-  return number === undefined ? null : `#${number}`;
-};
 
 function FactoryWorkerRow(props: {
   readonly worker: FactoryWorker;

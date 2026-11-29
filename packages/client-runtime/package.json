@@ -379,6 +379,10 @@
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"
     },
+    "./state/factory": {
+      "types": "./src/state/factory.ts",
+      "default": "./src/state/factory.ts"
+    },
     "./state/server": {
       "types": "./src/state/server.ts",
       "default": "./src/state/server.ts"
