@@ -39,7 +39,6 @@ const STATE_WORDS = {
 
 type FactoryTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-/** The factory work a chat filed, as web's Factory section lists it. */
 export function ThreadFactorySheet({ route }: StaticScreenProps<FactoryTarget>) {
   const navigation = useNavigation();
   const openLinkedRead = useOpenLinkedThreadRead();
@@ -50,7 +49,6 @@ export function ThreadFactorySheet({ route }: StaticScreenProps<FactoryTarget>) 
   const [doneExpanded, setDoneExpanded] = useState(false);
   const { presentationById } = useEnvironments();
   const tasks = source?.tasks ?? [];
-  // A worker on this chat's machine opens directly; one elsewhere opens like a remote subagent.
   const workerLink = (worker: FactoryWorker) =>
     worker.environmentId === target.environmentId
       ? { childThreadId: worker.threadId, remoteChild: undefined }
@@ -75,19 +73,15 @@ export function ThreadFactorySheet({ route }: StaticScreenProps<FactoryTarget>) 
       reach.ownConnection,
       reach.isLinked,
     );
+  const replaceSheetWithThread = (thread: FactoryTarget) =>
+    navigation.dispatch(StackActions.replace("Thread", thread));
   const openWorker = (worker: SubagentThreadTarget, title: string) => {
     void Haptics.selectionAsync();
     if (worker.linked !== undefined) {
       openLinkedRead(worker, worker.linked, title, { source: target, replace: true });
       return;
     }
-    // A thread replaces the leaf sheet so workspace back navigation still works.
-    navigation.dispatch(
-      StackActions.replace("Thread", {
-        environmentId: worker.environmentId,
-        threadId: worker.threadId,
-      }),
-    );
+    replaceSheetWithThread({ environmentId: worker.environmentId, threadId: worker.threadId });
   };
   const openPullRequest = useOpenPullRequest({ replace: true });
   const { open, finished } = groupFactoryTasks(tasks);

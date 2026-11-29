@@ -242,7 +242,6 @@ export function threadRowStatusLabel(
   options: {
     readonly goalActive: boolean;
     readonly unread: boolean;
-    /** Ranks below the thread's own run, and above an unseen finish, as on web. */
     readonly factory?: FactoryThreadState | null;
   },
 ): StatusLabel | undefined {

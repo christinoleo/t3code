@@ -9,7 +9,6 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { useFactorySourceThread } from "../../state/factory";
 
-/** A strip above the composer for a chat that filed factory work; it opens the task list. */
 export function ThreadFactoryRow(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;

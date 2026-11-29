@@ -15,7 +15,6 @@ import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
 
 const NONE: FactorySources = [];
 
-/** Every connected factory's sources: a thread may file into a factory on another machine. */
 export function createFactorySourceAtoms<E>(options: {
   readonly connectedEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
   readonly settingsValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerSettings | null>;
@@ -37,7 +36,6 @@ export function createFactorySourceAtoms<E>(options: {
       ),
   ).pipe(Atom.withLabel("factory:connected-sources"));
 
-  /** By the filing thread's scoped key. */
   const sourcesAtom = Atom.make(
     (get): ReadonlyMap<string, FactorySourceThread> =>
       new Map(
@@ -58,7 +56,6 @@ export function createFactorySourceAtoms<E>(options: {
     (get): ReadonlySet<string> => new Set(get(sourcesAtom).keys()),
   ).pipe(Atom.withLabel("factory:thread-keys"));
 
-  /** Work no thread filed, by its latest worker, which may run on another machine than the factory. */
   const unfiledWorkerStatesAtom = Atom.make(
     (get): ReadonlyMap<string, FactoryThreadState> =>
       new Map(
@@ -78,7 +75,6 @@ export function createFactorySourceAtoms<E>(options: {
     ),
   );
 
-  /** What a thread's row shows: the work it filed, else the unfiled work it runs. */
   const threadStateAtom = Atom.family((threadKey: string) =>
     Atom.make(
       (get): FactoryThreadState | null =>
@@ -91,7 +87,6 @@ export function createFactorySourceAtoms<E>(options: {
   return { sourcesAtom, threadKeysAtom, unfiledWorkerStatesAtom, sourceThreadAtom, threadStateAtom };
 }
 
-/** A Factory section's groups: open work first, then what finished, which starts collapsed. */
 export const groupFactoryTasks = (tasks: ReadonlyArray<FactorySourceTask>) => ({
   open: tasks.filter((task) => TASK_STATES[task.state].category === "open"),
   finished: tasks.filter((task) => TASK_STATES[task.state].category === "closed"),
