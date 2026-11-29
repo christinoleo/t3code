@@ -395,7 +395,7 @@ describe("issue toolkit handlers", () => {
         relations: { parent: { key: "1" }, blockedBy: [] },
       });
       expect(yield* blocked).toEqual([]);
-      expect((yield* harness.call("read_issue", { key: "2" })).relations?.parent).toMatchObject({
+      expect((yield* harness.call("read_issue", { key: "T3-2" })).relations?.parent).toMatchObject({
         key: "1",
       });
     }).pipe(
