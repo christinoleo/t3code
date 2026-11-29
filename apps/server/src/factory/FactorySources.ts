@@ -71,12 +71,12 @@ const make = Effect.gen(function* () {
           url: task.url,
           ...(pullRequest == null ? {} : { pullRequest }),
           workers: run.map((step) => ({
-              threadId: ThreadId.make(step.thread_id),
-              environmentId:
-                step.environment_id === null ? here : EnvironmentId.make(step.environment_id),
-              step: step.name,
-              running: step.status === "running",
-            })),
+            threadId: ThreadId.make(step.thread_id),
+            environmentId:
+              step.environment_id === null ? here : EnvironmentId.make(step.environment_id),
+            step: step.name,
+            running: step.status === "running",
+          })),
         };
       }),
     }));

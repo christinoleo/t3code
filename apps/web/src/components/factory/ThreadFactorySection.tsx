@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { BotIcon, GitPullRequestArrowIcon } from "lucide-react";
+import { BotIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -23,6 +23,7 @@ import { ThreadDetailsSection } from "../chat/ThreadDetailsSection";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { useWorkflowThreadOpen } from "../workflows/useWorkflowThreadOpen";
 import { useFactorySourceThread } from "./factorySources";
 
@@ -125,7 +126,10 @@ function FactoryTaskRow(props: {
                 part="row"
                 render={<a href={task.pullRequest} target="_blank" rel="noopener noreferrer" />}
               >
-                <GitPullRequestArrowIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <PullRequestGlyph.pullRequest
+                  aria-hidden
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
                 <span className="min-w-0 flex-1 truncate text-left text-sm text-foreground/85">
                   {gt("Pull request")}
                 </span>
