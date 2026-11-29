@@ -15,6 +15,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import type { ProjectOperationError } from "../project/ProjectService.ts";
@@ -751,7 +752,10 @@ const taskWorkflow = (deps: FactoryDeps) =>
 
           const touched = yield* step.try(
             `main/${++mains}`,
-            { returns: Schema.Boolean },
+            {
+              returns: Schema.Boolean,
+              retry: { times: budgets.infraRetries, schedule: Schedule.exponential("2 seconds") },
+            },
             Effect.flatMap(pullRequests.read(pullRequest), (found) =>
               deps.baseTouchedSinceFork({
                 checkout: found.workspaceRoot,
@@ -762,7 +766,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           );
           if (touched.outcome === "failed") {
             facts = yield* needsYou(
-              `${base} could not be checked before merging: ${touched.reason}`,
+              `${base} could not be checked before merging: it failed ${budgets.infraRetries + 1} times in a row. Last error: ${touched.reason}. Make sure that checkout can fetch origin (no git command left running, no stale .git lock file), then retry.`,
               url,
             );
             continue;
