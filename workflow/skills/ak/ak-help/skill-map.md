@@ -166,26 +166,20 @@ flowchart LR
   interrogate --> in_your_own_words
   ketchup --> bro
   ketchup_video --> ketchup
-  maestro_reviewer --> babysit_pr
-  maestro_reviewer --> blast_radius
   maestro_reviewer --> diff_review
   maestro_reviewer --> full_send
   maestro_reviewer --> interrogate
+  maestro_reviewer --> maestro_worker
   maestro_reviewer --> principles
   maestro_reviewer --> review_change
   maestro_reviewer --> sol_loop
-  maestro_reviewer --> verify
-  maestro_reviewer --> why
   maestro_worker --> bcheck
   maestro_worker --> file_pr
   maestro_worker --> full_send
   maestro_worker --> maestro_reviewer
   maestro_worker --> no_comments
   maestro_worker --> principles
-  maestro_worker --> review_change
-  maestro_worker --> sol_loop
   maestro_worker --> tdd
-  maestro_worker --> why
   maintain_verification_skill --> create_verification_skill
   modernize --> review_change
   no_comments --> architect
