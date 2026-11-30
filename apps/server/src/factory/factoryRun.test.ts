@@ -179,16 +179,15 @@ it.effect("builds, waits for checks, reviews, merges and marks the task Done", (
       [build?.step, build?.input.launch?.workspace, build?.input.issue],
       [
         "build/0/0",
-        {
-          type: "worktree",
-          baseRef: "main",
-          branch: `factory/T3-1-${Date.parse(CREATED_AT).toString(36)}`,
-          startFromOrigin: true,
-        },
+        { type: "worktree", baseRef: "main", startFromOrigin: true },
         { project: "app", url: "https://app.t3.codes/issues?scope=app&key=1" },
       ],
     );
     assert.include(build?.input.prompt, "`maestro-worker` skill");
+    assert.include(
+      build?.input.prompt,
+      `git push origin HEAD:factory/T3-1-${Date.parse(CREATED_AT).toString(36)}`,
+    );
     assert.equal(review?.step, "review/0/0/0");
     assert.include(review?.input.prompt, "`maestro-reviewer` skill");
     assert.notEqual(review?.input.thread, "thread-1");
@@ -198,25 +197,28 @@ it.effect("builds, waits for checks, reviews, merges and marks the task Done", (
 it.effect("a review that asks for changes sends them to the builder's own thread", () =>
   Effect.gen(function* () {
     const setup = world((step) =>
-      step.startsWith("review/0/")
-        ? { output: { verdict: "changes", changes: "Cache the lookup." } }
-        : step.startsWith("review")
-          ? approve
-          : built,
+      step === "fix/0/0/0"
+        ? "unstartable"
+        : step.startsWith("review/0/")
+          ? { output: { verdict: "changes", changes: "Cache the lookup." } }
+          : step.startsWith("review")
+            ? approve
+            : built,
     );
     const done = yield* run(setup, (workflows) =>
       Effect.flatMap(startRun(workflows), (started) => ended(workflows, started.runId)),
     );
     assert.equal(done.status, "completed");
     const byStep = new Map(setup.starts.map((start) => [start.step, start.input]));
-    assert.equal(byStep.get("fix/0/0/0")?.thread, "thread-1");
-    assert.include(byStep.get("fix/0/0/0")?.prompt, "Cache the lookup.");
+    // The first fix turn never started, so the same instructions go to the same thread again.
+    assert.equal(byStep.get("fix/0/1/0")?.thread, "thread-1");
+    assert.include(byStep.get("fix/0/1/0")?.prompt, "Cache the lookup.");
     assert.equal(byStep.get("review/1/0/0")?.thread, "thread-2");
     assert.equal(setup.starts.filter((start) => start.input.thread === undefined).length, 2);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a turn that died is retried free on the same thread", () =>
+it.effect("a turn that died is tried again free, with no question", () =>
   Effect.gen(function* () {
     const setup = world((step) =>
       step.startsWith("build/0/")
@@ -293,13 +295,6 @@ it.effect("a thread that is gone hands off to a new worker through a handoff", (
       fresh?.prompt,
       "## Handoff from the previous agent\n\nHalf the cache is in; the tests are not.",
     );
-    // A worktree named after the first builder's branch would not start while that branch lives.
-    assert.deepStrictEqual(fresh?.launch?.workspace, {
-      type: "worktree",
-      baseRef: "main",
-      startFromOrigin: true,
-    });
-    assert.include(fresh?.prompt, "git push origin HEAD:factory/T3-1-");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -318,5 +313,23 @@ it.effect("a task split into smaller tasks ends Done as split, with no PR and no
       [setup.starts.map((start) => start.step), setup.merges],
       [["build/0/0"], []],
     );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("checks that fail on the head a review left go to the builder before any merge", () =>
+  Effect.gen(function* () {
+    const setup = world((step) => {
+      if (step === "review/0/0/0") setup.pullRequest.checks = "failure";
+      if (step.startsWith("fix/")) setup.pullRequest.checks = "success";
+      return step.startsWith("review") ? approve : built;
+    });
+    const done = yield* run(setup, (workflows) =>
+      Effect.flatMap(startRun(workflows), (started) => ended(workflows, started.runId)),
+    );
+    assert.equal(done.status, "completed");
+    const fix = setup.starts.find((start) => start.step === "fix/0/0/0")?.input;
+    assert.equal(fix?.thread, "thread-1");
+    assert.include(fix?.prompt, "its checks did not pass on the head the review left");
+    assert.deepStrictEqual(setup.merges, ["merge:squash"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

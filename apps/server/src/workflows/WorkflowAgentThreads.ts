@@ -3,6 +3,7 @@ import {
   CommandId,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2RuntimeRequest,
   ProjectId,
   ProviderInstanceId,
   type RunId,
@@ -31,6 +32,7 @@ import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
   isProjectPath,
   launchOnContinue,
+  type PersonWait,
   WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
@@ -45,6 +47,40 @@ const failed = (reason: string) => (cause: unknown) =>
   new WorkflowAgentError({
     reason: `${reason}: ${cause instanceof Error ? cause.message : String(cause)}`,
   });
+
+/** How long `requests` kept a person's answer open since `sinceMillis`, and whether one still is. */
+export const personWaitOf = (
+  requests: ReadonlyArray<
+    Pick<OrchestrationV2RuntimeRequest, "kind" | "status" | "createdAt" | "resolvedAt">
+  >,
+  sinceMillis: number,
+  now: number,
+): PersonWait => {
+  let open = false;
+  const waits: Array<readonly [from: number, to: number]> = [];
+  for (const request of requests) {
+    // T3 answers these itself; every other request waits on a person.
+    if (request.kind === "dynamic_tool_call" || request.kind === "auth_refresh") continue;
+    const pending = request.status === "pending";
+    open ||= pending;
+    const from = Math.max(DateTime.toEpochMillis(request.createdAt), sinceMillis);
+    const to =
+      request.resolvedAt !== null
+        ? DateTime.toEpochMillis(request.resolvedAt)
+        : pending
+          ? now
+          : from;
+    if (to > from) waits.push([from, to]);
+  }
+  // Two requests open at once are one wait, not two.
+  let waitedMs = 0;
+  let counted = 0;
+  for (const [from, to] of waits.toSorted((left, right) => left[0] - right[0])) {
+    waitedMs += Math.max(0, to - Math.max(from, counted));
+    counted = Math.max(counted, to);
+  }
+  return { open, waitedMs };
+};
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -317,24 +353,7 @@ const make = Effect.gen(function* () {
       const records = yield* threads
         .getThreadRecords(ThreadId.make(thread.threadId), ["runtimeRequests"])
         .pipe(Effect.mapError(failed("Could not read the thread's questions")));
-      const now = yield* Clock.currentTimeMillis;
-      let open = false;
-      let waitedMs = 0;
-      for (const request of records.runtimeRequests) {
-        // T3 answers these itself; every other request waits on a person.
-        if (request.kind === "dynamic_tool_call") continue;
-        const pending = request.status === "pending";
-        open ||= pending;
-        const from = Math.max(DateTime.toEpochMillis(request.createdAt), sinceMillis);
-        const to =
-          request.resolvedAt !== null
-            ? DateTime.toEpochMillis(request.resolvedAt)
-            : pending
-              ? now
-              : from;
-        waitedMs += Math.max(0, to - from);
-      }
-      return { open, waitedMs };
+      return personWaitOf(records.runtimeRequests, sinceMillis, yield* Clock.currentTimeMillis);
     }),
     interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target) {
       const environment = elsewhere(target.environment);

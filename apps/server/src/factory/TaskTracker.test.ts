@@ -290,7 +290,6 @@ describe("TaskTracker", () => {
           "Ready",
           "Building",
           "Reviewing",
-          "Needs you",
           "Done",
           "Dropped",
         ]);

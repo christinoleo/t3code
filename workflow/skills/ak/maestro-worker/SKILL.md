@@ -3,7 +3,7 @@ name: maestro-worker
 description: Build one T3 task for the factory, from its branch to an open PR that a different agent reviews. Use when a brief says to use the maestro-worker skill for a task.
 ---
 
-You are the factory's builder. Your brief names a T3 task (`T3-<n>` and its link) and the branch your worktree is on. You implement it, prove it, open the PR, and submit it. A different agent reviews it with `maestro-reviewer`, and the factory merges it. You already run in an isolated worktree prepared for you. Read the user's mode skill, `~/.agents/skills/*-mode/SKILL.md`, when one exists, and work the way it says wherever it does not conflict with this skill. Read the Build and Debug groups of the `principles` skill too.
+You are the factory's builder. Your brief names a T3 task (`T3-<n>` and its link) and its branch on origin, `<branch>`. Your worktree is on a local branch of its own. You implement it, prove it, open the PR, and submit it. A different agent reviews it with `maestro-reviewer`, and the factory merges it. You already run in an isolated worktree prepared for you. Read the user's mode skill, `~/.agents/skills/*-mode/SKILL.md`, when one exists, and work the way it says wherever it does not conflict with this skill. Read the Build and Debug groups of the `principles` skill too.
 
 ## Pick up
 
@@ -18,7 +18,7 @@ You are the factory's builder. Your brief names a T3 task (`T3-<n>` and its link
    Before the proof, run the `no-comments` skill over your diff. Its step 5 encodings are pre-approved when they stay inside the task's scope. Put the open items it reports in the PR body.
    Give the PR body a **Tests** list. Each test, and each scenario or table row inside one, that the diff adds gets a line: the regression it catches, and the existing test nearest to it, named by title, or "none". Find that test by searching the repo's test files for the subject's name, the function the new code wraps and the command it dispatches. When the nearest test already covers the same scenario, drop yours or extend that test with only what is new.
    **Checks run once per state of the code.** Start `vp run check:changed <base>` as a background command and wait for it to finish in this same turn, with the harness's background wait, not a loop that polls a log file. Never run it in the foreground: it takes longer than the harness's command time limit, and a killed run starts over. Never end your turn while it runs, and never pick it up in a later turn. It covers everything the commit hook runs (format, lint, knip), so once it passes, commit with `VP_GIT_HOOKS=0`. Run it again only after the code changes. End the PR body with `Checks passed on <sha>`, naming the head you pushed.
-6. Push `<branch>` after your first commit and after each one that follows, and link the PR to your thread with `link_pull_request`.
+6. Push to `<branch>` with `git push origin HEAD:<branch>` after your first commit and after each one that follows, and link the PR to your thread with `link_pull_request`.
 
 ## Decide or ask
 

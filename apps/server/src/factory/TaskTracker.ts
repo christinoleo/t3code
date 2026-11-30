@@ -81,7 +81,10 @@ const writer = Effect.map(
   },
 );
 
-const STATES = TaskState.literals.map((state) => TASK_STATES[state]);
+// Nothing sets Needs you now, so it is not offered; a task left there still shows it.
+const STATES = TaskState.literals
+  .filter((state) => state !== "needs-you")
+  .map((state) => TASK_STATES[state]);
 
 const toActor = (actor: Actor): IssueActor => {
   switch (actor.kind) {
