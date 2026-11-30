@@ -83,8 +83,7 @@ export function useThreadListV2(input: {
     threadListInboxReturns.getSnapshot,
   );
   const inbox = useMemo(
-    () =>
-      observeInbox(workingShelfEnabled ? threads : null, factoryThreadStates, inboxVersion),
+    () => observeInbox(workingShelfEnabled ? threads : null, factoryThreadStates, inboxVersion),
     [threads, workingShelfEnabled, factoryThreadStates, inboxVersion],
   );
   // Compute move availability per section; per-row planning is quadratic.

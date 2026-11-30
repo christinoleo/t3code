@@ -59,7 +59,11 @@ function normalizeAgentDeepLink(value: string): string | null {
   }
 
   const parts = value.split("/");
-  if (parts.length !== 4 || parts[0] !== "" || (parts[1] !== "threads" && parts[1] !== "workflows")) {
+  if (
+    parts.length !== 4 ||
+    parts[0] !== "" ||
+    (parts[1] !== "threads" && parts[1] !== "workflows")
+  ) {
     return null;
   }
 

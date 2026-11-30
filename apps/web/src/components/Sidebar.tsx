@@ -774,7 +774,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const working: EnvironmentThreadShell[] = [];
   const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
     workingShelfEnabled &&
-    (manuallyMoved ? isThreadWorking(thread, factoryOf(thread)) : inboxObservation.isWorking(thread))
+    (manuallyMoved
+      ? isThreadWorking(thread, factoryOf(thread))
+      : inboxObservation.isWorking(thread))
       ? working
       : active;
   const snoozed: EnvironmentThreadShell[] = [];
