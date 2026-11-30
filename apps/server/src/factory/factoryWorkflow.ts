@@ -1102,6 +1102,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
                 body: `${report.body}
 
 Filed by the triage of [${task.key}](${task.url}).`,
+                labels: report.ui ? [TASK_LABEL.ui] : [],
               },
               by,
             ),

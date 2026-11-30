@@ -2347,7 +2347,13 @@ it.effect(
       const untrusted = yield* triageOf("Stranger", ["triage", "untrusted"]);
       const started: Array<Started> = [];
       const agents = scripted(
-        () => ({ outcome: "file", title: "Fix the crash", body: "Repro: run it.", decisions: [] }),
+        () => ({
+          outcome: "file",
+          title: "Fix the crash",
+          body: "Repro: run it.",
+          ui: true,
+          decisions: [],
+        }),
         started,
       );
       const builds = Effect.map(
@@ -2387,6 +2393,7 @@ it.effect(
       const filed = yield* builds;
       expect(filed.map((task) => task.title)).toEqual(["Fix the crash", "Fix the crash"]);
       expect(filed.every((task) => task.body.startsWith("Repro: run it."))).toBe(true);
+      expect(filed.every((task) => task.labels.includes(TASK_LABEL.ui))).toBe(true);
       expect((yield* tasks.get(trusted.id)).state).toBe("done");
       expect((yield* tasks.get(untrusted.id)).state).toBe("done");
       const launched = started
