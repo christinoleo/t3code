@@ -2,8 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentId,
+  type FactoryQuestion,
   type FactorySources,
   type FactorySourceThread,
+  factoryThreadQuestion,
   factoryThreadState,
   type FactoryThreadState,
   type ThreadId,
@@ -72,13 +74,18 @@ const needsYouThreadKeysAcross = Atom.family((environmentIdsKey: string) =>
 /** Work no thread filed, by its latest worker, which may run on another machine than the factory. */
 const unfiledWorkerStatesAcross = Atom.family((environmentIdsKey: string) =>
   Atom.make(
-    (get): ReadonlyMap<string, FactoryThreadState> =>
+    (
+      get,
+    ): ReadonlyMap<
+      string,
+      { readonly state: FactoryThreadState; readonly question: FactoryQuestion | undefined }
+    > =>
       new Map(
         unfiledFactoryWorkers(get(connectedSources(environmentIdsKey))).map(
-          ({ worker, state }) =>
+          ({ worker, state, question }) =>
             [
               scopedThreadKey(scopeThreadRef(worker.environmentId, worker.threadId)),
-              state,
+              { state, question },
             ] as const,
         ),
       ),
@@ -106,9 +113,25 @@ export function useFactoryThreadState(environmentId: EnvironmentId, threadId: Th
   );
   const unfiled = useAtomValue(
     unfiledWorkerStatesAcross(environmentIdsKey),
-    (states) => states.get(key) ?? null,
+    (states) => states.get(key)?.state ?? null,
   );
   return filed ?? unfiled;
+}
+
+export function useFactoryThreadQuestion(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): FactoryQuestion | null {
+  const environmentIdsKey = useEnvironmentIdsKey();
+  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  const filed = useAtomValue(sourcesAcross(environmentIdsKey), (sources) =>
+    factoryThreadQuestion(sources.get(key)),
+  );
+  const unfiled = useAtomValue(
+    unfiledWorkerStatesAcross(environmentIdsKey),
+    (states) => states.get(key)?.question,
+  );
+  return filed ?? unfiled ?? null;
 }
 
 export function useFactoryThreadKeys(): ReadonlySet<string> {
@@ -119,6 +142,6 @@ export function useFactoryNeedsYouThreadKeys(): ReadonlySet<string> {
   return useAtomValue(needsYouThreadKeysAcross(useEnvironmentIdsKey()));
 }
 
-export function useUnfiledFactoryWorkerStates(): ReadonlyMap<string, FactoryThreadState> {
+export function useUnfiledFactoryWorkers(): ReadonlyMap<string, unknown> {
   return useAtomValue(unfiledWorkerStatesAcross(useEnvironmentIdsKey()));
 }

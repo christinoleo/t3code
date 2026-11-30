@@ -76,6 +76,15 @@ export const FactoryWorker = Schema.Struct({
 });
 export type FactoryWorker = typeof FactoryWorker.Type;
 
+/** A task's open question, on the factory's machine. */
+export const FactoryQuestion = Schema.Struct({
+  environmentId: EnvironmentId,
+  runId: Schema.String,
+  /** The session the task opened with the user, where it is answered in place of Workflows. */
+  session: Schema.optionalKey(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+});
+export type FactoryQuestion = typeof FactoryQuestion.Type;
+
 export const FactorySourceTask = Schema.Struct({
   key: Schema.String,
   title: Schema.String,
@@ -85,6 +94,7 @@ export const FactorySourceTask = Schema.Struct({
   pullRequest: Schema.optionalKey(Schema.String),
   /** Oldest first. */
   workers: Schema.Array(FactoryWorker),
+  question: Schema.optionalKey(FactoryQuestion),
 });
 export type FactorySourceTask = typeof FactorySourceTask.Type;
 
@@ -114,9 +124,12 @@ export const unfiledFactoryWorkers = (sources: FactorySources) =>
         const worker = task.workers.at(-1);
         if (worker === undefined) return [];
         const state: FactoryThreadState = task.state === "needs-you" ? "needs-you" : "open";
-        return [{ worker, state }];
+        return [{ worker, state, question: task.question }];
       }),
     );
+
+export const factoryThreadQuestion = (source: FactorySourceThread | undefined) =>
+  source?.tasks.find((task) => task.question !== undefined)?.question;
 
 /** What a thread's row shows of the factory work it filed; null when none of it is open. */
 export const factoryThreadState = (

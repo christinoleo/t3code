@@ -2,7 +2,8 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
-import { useFactoryThreadState } from "../factory/factorySources";
+import { useFactoryThreadQuestion, useFactoryThreadState } from "../factory/factorySources";
+import { useOpenFactoryQuestion } from "../factory/useOpenFactoryQuestion";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -637,6 +638,34 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
+function FactoryQuestionButton(props: {
+  label: string;
+  onClick: (event: ReactMouseEvent) => void;
+  className: string;
+  iconClassName: string;
+}) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      holdPositionOnExit
+      render={
+        <button
+          type="button"
+          onClick={props.onClick}
+          className={cn(
+            "inline-flex cursor-pointer items-center rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            props.className,
+          )}
+        >
+          <TopStatusIcon icon="factory" className={props.iconClassName} />
+          {props.label}
+        </button>
+      }
+      label={gt("Answer what the factory asks you")}
+    />
+  );
+}
+
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
@@ -869,6 +898,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
   const factory = useFactoryThreadState(thread.environmentId, thread.id);
+  const openFactoryQuestion = useOpenFactoryQuestion(
+    useFactoryThreadQuestion(thread.environmentId, thread.id),
+  );
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -971,6 +1003,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         }
       : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";
+  const factoryQuestionStatus =
+    topStatus?.icon === "factory" && factory === "needs-you" ? openFactoryQuestion : null;
+  const keepsStatusOnHover = isWoke || factoryQuestionStatus !== null;
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -1022,6 +1057,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     event.stopPropagation();
     if (props.wokeAt === null) return;
     onAcknowledgeWoke(threadRef, props.wokeAt);
+  };
+  const handleFactoryQuestionClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    factoryQuestionStatus?.();
   };
   const handleContextMenu = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1530,6 +1570,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </>
         }
       />
+    ) : factoryQuestionStatus !== null ? (
+      <FactoryQuestionButton
+        label={topStatus.label}
+        onClick={handleFactoryQuestionClick}
+        className={cn("gap-1", topStatus.className)}
+        iconClassName="size-4"
+      />
     ) : (
       <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
         <TopStatusIcon icon={topStatus.icon} className="size-4" />
@@ -1823,7 +1870,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <span
                   className={cn(
                     "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
-                    !isWoke && "group-any-hover/sidebar-row:opacity-0",
+                    !keepsStatusOnHover && "group-any-hover/sidebar-row:opacity-0",
                   )}
                 >
                   {pendingSync ? (
@@ -1858,6 +1905,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
+                  ) : oneLineStatusTakesTimeSlot && topStatus && factoryQuestionStatus !== null ? (
+                    <FactoryQuestionButton
+                      label={topStatus.label}
+                      onClick={handleFactoryQuestionClick}
+                      className={cn("gap-1 text-xs", topStatus.className)}
+                      iconClassName="size-3"
+                    />
                   ) : oneLineStatusTakesTimeSlot && topStatus ? (
                     <span
                       className={cn(
@@ -1889,7 +1943,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       onPointerDown={handleActionPointerDown}
                       className={cn(
                         "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                        isWoke && "group-any-hover/sidebar-row:static",
+                        keepsStatusOnHover && "group-any-hover/sidebar-row:static",
                       )}
                     >
                       <AlarmClockOffIcon className="mb-px size-3" />
@@ -1906,7 +1960,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onPointerDown={handleActionPointerDown}
                         className={cn(
                           "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                          isWoke && "group-any-hover/sidebar-row:static",
+                          keepsStatusOnHover && "group-any-hover/sidebar-row:static",
                         )}
                       />
                     }
@@ -1929,7 +1983,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         onPointerDown={handleActionPointerDown}
                         className={cn(
                           "pointer-events-none absolute inset-y-0 right-0 -mr-2 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                          isWoke && "group-any-hover/sidebar-row:static",
+                          keepsStatusOnHover && "group-any-hover/sidebar-row:static",
                         )}
                       />
                     }
@@ -2032,7 +2086,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               >
                 <span
                   className={cn(
-                    isWokeStatus && statusInSlot && !pendingSync
+                    (isWokeStatus || factoryQuestionStatus !== null) && statusInSlot && !pendingSync
                       ? "pointer-events-auto"
                       : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",

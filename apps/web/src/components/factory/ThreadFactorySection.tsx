@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
   type EnvironmentId,
+  type FactoryQuestion,
   type FactorySourceTask,
   type FactoryWorker,
   type ScopedThreadRef,
@@ -9,10 +10,10 @@ import {
   type TaskState,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { BotIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread } from "../../lib/sideChatPane";
@@ -108,15 +109,24 @@ function FactoryTaskRow(props: {
         <span className="min-w-0 flex-1 font-medium wrap-break-word text-foreground/85">
           {task.title}
         </span>
-        <span
-          className={
-            needsYou
-              ? "shrink-0 rounded-sm bg-warning-surface px-1 text-2xs font-medium text-warning-foreground"
-              : "shrink-0 text-2xs text-muted-foreground"
-          }
-        >
-          {m(STATE_WORDS[task.state])}
-        </span>
+        {needsYou && task.question !== undefined ? (
+          <NeedsYouChip
+            question={task.question}
+            taskKey={task.key}
+            panelRef={props.panelRef}
+            label={m(STATE_WORDS[task.state])}
+          />
+        ) : (
+          <span
+            className={
+              needsYou
+                ? "shrink-0 rounded-sm bg-warning-surface px-1 text-2xs font-medium text-warning-foreground"
+                : "shrink-0 text-2xs text-muted-foreground"
+            }
+          >
+            {m(STATE_WORDS[task.state])}
+          </span>
+        )}
       </div>
       {task.workers.length === 0 && task.pullRequest === undefined ? null : (
         <ul className="m-0 list-none ps-4 pe-0">
@@ -154,32 +164,105 @@ function FactoryTaskRow(props: {
   );
 }
 
+const NEEDS_YOU_CHIP =
+  "shrink-0 cursor-pointer rounded-sm bg-warning-surface px-1 text-2xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+function NeedsYouChip(props: {
+  readonly question: FactoryQuestion;
+  readonly taskKey: string;
+  readonly panelRef: ScopedThreadRef;
+  readonly label: string;
+}) {
+  const workflowChip = <WorkflowQuestionChip question={props.question} label={props.label} />;
+  if (props.question.session === undefined) return workflowChip;
+  return (
+    <SessionChip
+      session={props.question.session}
+      taskKey={props.taskKey}
+      panelRef={props.panelRef}
+      label={props.label}
+      unreachable={workflowChip}
+    />
+  );
+}
+
+function SessionChip(props: {
+  readonly session: NonNullable<FactoryQuestion["session"]>;
+  readonly taskKey: string;
+  readonly panelRef: ScopedThreadRef;
+  readonly label: string;
+  readonly unreachable: ReactNode;
+}) {
+  const gt = useGT();
+  const { reachable, openProps } = useFactoryThreadOpener(
+    props.session,
+    props.panelRef,
+    props.taskKey,
+  );
+  if (!reachable) return props.unreachable;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        delay={200}
+        render={<button type="button" className={NEEDS_YOU_CHIP} {...openProps} />}
+      >
+        {props.label}
+      </TooltipTrigger>
+      <TooltipPopup side="left">{gt("Answer it in its session")}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+function WorkflowQuestionChip(props: {
+  readonly question: FactoryQuestion;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        delay={200}
+        render={
+          <Link
+            to="/workflows"
+            search={{ env: props.question.environmentId, run: props.question.runId }}
+            className={NEEDS_YOU_CHIP}
+          />
+        }
+      >
+        {props.label}
+      </TooltipTrigger>
+      <TooltipPopup side="left">{gt("Answer its question on Workflows")}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 const pullRequestNumber = (url: string) => {
   const number = /\/pull\/(\d+)/.exec(url)?.[1];
   return number === undefined ? null : `#${number}`;
 };
 
-function FactoryWorkerRow(props: {
-  readonly worker: FactoryWorker;
-  readonly panelRef: ScopedThreadRef;
-}) {
+function useFactoryThreadOpener(
+  thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  panelRef: ScopedThreadRef,
+  title: string,
+) {
   const gt = useGT();
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
-  const { worker, panelRef } = props;
-  const here = worker.environmentId === panelRef.environmentId;
-  const reach = useWorkflowThreadOpen(panelRef.environmentId, worker.environmentId);
+  const here = thread.environmentId === panelRef.environmentId;
+  const reach = useWorkflowThreadOpen(panelRef.environmentId, thread.environmentId);
   const label = reach.label ?? gt("another machine");
   const linked = useLinkedThreadOpener(
     panelRef,
     here || reach.open === "unavailable"
       ? undefined
-      : { environmentId: worker.environmentId, threadId: worker.threadId, label },
-    worker.step,
+      : { environmentId: thread.environmentId, threadId: thread.threadId, label },
+    title,
   );
   const openHere = (intent: SideThreadOpenIntent) =>
     openSideThread({
-      threadRef: scopeThreadRef(worker.environmentId, worker.threadId),
+      threadRef: scopeThreadRef(thread.environmentId, thread.threadId),
       panelRef,
       intent,
       navigate: (threadRef) =>
@@ -188,11 +271,22 @@ function FactoryWorkerRow(props: {
           params: buildThreadRouteParams(threadRef),
         }),
     });
+  const reachable = here || linked !== null;
   const openProps = here
     ? trigger(openHere)
     : linked
       ? trigger(linked.open, { panel: linked.mode === "linked" })
       : {};
+  return { reachable, label, openProps };
+}
+
+function FactoryWorkerRow(props: {
+  readonly worker: FactoryWorker;
+  readonly panelRef: ScopedThreadRef;
+}) {
+  const gt = useGT();
+  const { worker, panelRef } = props;
+  const { reachable, label, openProps } = useFactoryThreadOpener(worker, panelRef, worker.step);
   return (
     <li className="flex h-8 items-center rounded-lg">
       <Tooltip>
@@ -203,7 +297,7 @@ function FactoryWorkerRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              aria-disabled={(!here && linked === null) || undefined}
+              aria-disabled={!reachable || undefined}
               {...openProps}
             />
           }
@@ -223,7 +317,7 @@ function FactoryWorkerRow(props: {
           </span>
         </TooltipTrigger>
         <TooltipPopup side="left">
-          {!here && linked === null
+          {!reachable
             ? gt("This client cannot reach {label}.", { label })
             : gt("Open the worker's thread")}
         </TooltipPopup>

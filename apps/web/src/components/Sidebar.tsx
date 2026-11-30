@@ -178,7 +178,7 @@ import { environmentPresentations } from "../state/presentation";
 import {
   useFactoryNeedsYouThreadKeys,
   useFactoryThreadKeys,
-  useUnfiledFactoryWorkerStates,
+  useUnfiledFactoryWorkers,
 } from "./factory/factorySources";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
@@ -590,7 +590,7 @@ function useSidebarThreads(input: {
 
   const factoryThreadKeys = useFactoryThreadKeys();
   const factoryNeedsYouKeys = useFactoryNeedsYouThreadKeys();
-  const factoryWorkerKeys = useUnfiledFactoryWorkerStates();
+  const factoryWorkerKeys = useUnfiledFactoryWorkers();
   const partition = partitionSidebarThreads({
     threads,
     scope,

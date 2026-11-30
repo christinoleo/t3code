@@ -228,6 +228,79 @@ describe("FactorySources", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("a task in Needs you says where its open question is answered", () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sources = yield* FactorySources.FactorySources;
+      const waiting = (title: string) =>
+        Effect.gen(function* () {
+          const task = yield* tasks.create({ scope: "alpha", title, body: "" }, agent("lead"));
+          yield* tasks.transition(task.id, "needs-you", FACTORY);
+          const runId = `run-${task.id}`;
+          yield* store.runStarted({
+            runId,
+            workflow: TASK_WORKFLOW,
+            version: 1,
+            engineTag: `${TASK_WORKFLOW}@1`,
+            idempotencyKey: taskRunKey({ task: task.id, generation: task.generation }),
+            input: {},
+          });
+          return runId;
+        });
+      const ask = (runId: string) =>
+        store.waitOpened({
+          runId,
+          name: "needs-you/1",
+          workflow: TASK_WORKFLOW,
+          key: undefined,
+          token: "token",
+          schemaJson: "{}",
+          requestJson: JSON.stringify({ title: "Needs you", kind: "needs-you" }),
+          watchJson: null,
+          deadline: null,
+        });
+
+      const built = yield* waiting("Gave up building");
+      yield* store.stepStarted(built, "build/1", "agent");
+      yield* store.stepThread(built, "build/1", "thread-build", null, "turn-1");
+      yield* store.stepEnded(built, "build/1", "completed", null);
+      yield* ask(built);
+
+      const session = yield* waiting("Opened a session");
+      yield* store.stepStarted(session, "session/1", "agent");
+      yield* store.stepThread(session, "session/1", "thread-session", "env-linked", "turn-1");
+      yield* store.stepEnded(session, "session/1", "completed", null);
+      yield* store.stepResult(session, "session/1", {
+        outcome: "session",
+        opening: "Let's talk",
+        decisions: [],
+      });
+      yield* ask(session);
+
+      const answered = yield* waiting("Answered already");
+      yield* ask(answered);
+      yield* store.waitSignalled(answered, "needs-you/1", { choice: "retry" });
+
+      expect(
+        (yield* sources.read).flatMap((source) =>
+          source.tasks.map((task) => [task.title, task.question]),
+        ),
+      ).toEqual([
+        ["Gave up building", { environmentId: HERE, runId: built }],
+        [
+          "Opened a session",
+          {
+            environmentId: HERE,
+            runId: session,
+            session: { environmentId: "env-linked", threadId: "thread-session" },
+          },
+        ],
+        ["Answered already", undefined],
+      ]);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("a poll that cannot decode a row skips it and keeps every subscriber's stream", () =>
     Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;
