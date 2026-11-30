@@ -68,6 +68,11 @@ const decodeEntry = Schema.decodeUnknownSync(TaskEntry);
 
 const READ_ENTRY_TYPES = ["comment", "state"] as const;
 
+export interface TaskChange {
+  readonly task: Task;
+  readonly by: Actor;
+}
+
 export interface TaskDraft {
   readonly scope: string;
   readonly kind?: TaskKind | undefined;
@@ -182,8 +187,8 @@ export class FactoryTasks extends Context.Service<
       reason?: string,
       generation?: number,
     ) => Effect.Effect<Task, TaskTransitionError | TaskNotFoundError | TaskStoreError>;
-    /** Each task as it is filed, edited or moves from now on, for whatever starts work on it. */
-    readonly subscribeChanges: Effect.Effect<Stream.Stream<Task>, never, Scope.Scope>;
+    /** Each task as it is filed, edited or moves from now on, and who did it. */
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<TaskChange>, never, Scope.Scope>;
     /** The frontier: Ready, unblocked build tasks in one scope, oldest first. */
     readonly dispatchable: (scope: string) => Effect.Effect<ReadonlyArray<Task>, TaskStoreError>;
   }
@@ -252,8 +257,9 @@ export const shownLabels = (task: Task) => [
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const changed = yield* PubSub.unbounded<Task>();
-  const announce = (task: Task) => Effect.as(PubSub.publish(changed, task), task);
+  const changed = yield* PubSub.unbounded<TaskChange>();
+  const announce = (by: Actor) => (task: Task) =>
+    Effect.as(PubSub.publish(changed, { task, by }), task);
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const failed =
@@ -483,7 +489,7 @@ const make = Effect.gen(function* () {
           if (draft.blockedBy !== undefined) yield* setBlockers(id, draft.blockedBy);
           return yield* find(id);
         }),
-      ).pipe(Effect.flatMap(announce));
+      ).pipe(Effect.flatMap(announce(by)));
     },
   );
 
@@ -540,7 +546,7 @@ const make = Effect.gen(function* () {
   });
 
   const update: FactoryTasks["Service"]["update"] = Effect.fn("FactoryTasks.update")(
-    function* (id, patch, _by) {
+    function* (id, patch, by) {
       const labels = patch.labels === undefined ? undefined : yield* splitLabels(patch.labels);
       const at = yield* now;
       return yield* locked(
@@ -560,7 +566,7 @@ const make = Effect.gen(function* () {
           yield* touch(id, at).pipe(failed("update"));
           return yield* find(id);
         }),
-      ).pipe(Effect.flatMap(announce));
+      ).pipe(Effect.flatMap(announce(by)));
     },
   );
 
@@ -622,7 +628,7 @@ const make = Effect.gen(function* () {
           if (to === "dropped" && isOpen(task.state)) yield* unblockDependents(task, at, by);
           return yield* find(id);
         }),
-      ).pipe(Effect.flatMap(announce));
+      ).pipe(Effect.flatMap(announce(by)));
     },
   );
 

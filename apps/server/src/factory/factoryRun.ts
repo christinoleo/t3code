@@ -145,7 +145,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
             ],
           });
           if (Option.isSome(answer) && answer.value.choice === "Retry") return;
-          yield* move("dropped");
+          yield* move("dropped", problem);
           return yield* stop(`Dropped: ${problem}`);
         });
         /** A step that touches git or the host: retried free, then Retry or Drop. */
@@ -174,6 +174,8 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
           label: string,
           spec: {
             readonly fresh: Omit<AgentOptions<A, I>, "returns" | "timeout" | "thread">;
+            /** What starts the agent after a handoff, when `fresh` cannot start twice. */
+            readonly replacement?: Omit<AgentOptions<A, I>, "returns" | "timeout" | "thread">;
             readonly thread: AgentThread | undefined;
             readonly prompt: string;
             readonly returns: Schema.Codec<A, I>;
@@ -183,6 +185,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
         ) {
           let thread = spec.thread;
           let prompt = spec.prompt;
+          let fresh = spec.fresh;
           let handoff = "";
           let freeRetries = budgets.infraRetries;
           for (let attempt = 0; ; attempt++) {
@@ -191,7 +194,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
             const result = yield* agent.try(
               at,
               thread === undefined
-                ? { ...spec.fresh, ...timing, brief: `${spec.fresh.brief}${handoff}` }
+                ? { ...fresh, ...timing, brief: `${fresh.brief}${handoff}` }
                 : { ...timing, thread, brief: prompt },
             );
             if (result.outcome === "done") return result;
@@ -220,30 +223,44 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
               ].join("\n"),
             });
             handoff = `\n\n## Handoff from the previous agent\n\n${written.value.handoff}`;
+            fresh = spec.replacement ?? spec.fresh;
             thread = undefined;
           }
         });
 
+        const builderBrief = (branchLine: string) =>
+          [
+            `Use the \`maestro-worker\` skill to build ${name}: ${task.title}`,
+            `Task: ${task.url}`,
+            branchLine,
+            `Submit with \`t3_submit_output\`: the pull request's URL, or the keys of the tasks you split it into.`,
+            ``,
+            task.body,
+          ].join("\n");
         const builder = {
           project: key.scope,
           title: `${name} build: ${task.title}`,
           issue,
           ...(settings.builder === null ? {} : { model: settings.builder }),
           workspace: { type: "worktree", baseRef: MAIN, branch, startFromOrigin: true },
-          brief: [
-            `Use the \`maestro-worker\` skill to build ${name}: ${task.title}`,
-            `Task: ${task.url}`,
+          brief: builderBrief(
             `Branch: \`${branch}\`, which your worktree is on, from origin/${MAIN}. Push it, and open the pull request against ${MAIN}.`,
-            `Submit with \`t3_submit_output\`: the pull request's URL, or the keys of the tasks you split it into.`,
-            ``,
-            task.body,
-          ].join("\n"),
+          ),
+        } satisfies AgentOptions<unknown, unknown> & AgentLaunch;
+        // The first builder's local branch may outlive its thread, and a worktree cannot reuse its name.
+        const replacementBuilder = {
+          ...builder,
+          workspace: { type: "worktree", baseRef: MAIN, startFromOrigin: true },
+          brief: builderBrief(
+            `Your worktree is on a new local branch from origin/${MAIN}. The task's branch on origin is \`${branch}\`: if it is there, start from it (\`git fetch origin ${branch} && git reset --hard FETCH_HEAD\`). Push to it with \`git push origin HEAD:${branch}\`, and open the pull request from it against ${MAIN} unless one is open.`,
+          ),
         } satisfies AgentOptions<unknown, unknown> & AgentLaunch;
         const buildTimeout = budgets.buildTimeoutMinutes;
 
         yield* move("building");
         const first = yield* job("build", {
           fresh: builder,
+          replacement: replacementBuilder,
           thread: undefined,
           prompt: "",
           returns: Schema.Union([Built, Split]),
@@ -298,7 +315,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
                 ].join("\n"),
               },
               thread: reviewer,
-              prompt: `The builder pushed changes to ${pr}. Review it again as the \`maestro-reviewer\` skill says, and submit your verdict.`,
+              prompt: `The builder pushed changes to ${pr}. Bring your worktree to origin/${branch}, then review it again as the \`maestro-reviewer\` skill says, and submit your verdict.`,
               returns: Review,
               timeoutMinutes: budgets.reviewTimeoutMinutes,
               pr,
@@ -345,7 +362,10 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
           }
           yield* move("building");
           built = yield* job(`fix/${round}`, {
-            fresh: { ...builder, brief: `${builder.brief}\n\n## Where it stands\n\n${problem}` },
+            fresh: {
+              ...replacementBuilder,
+              brief: `${replacementBuilder.brief}\n\n## Where it stands\n\n${problem}`,
+            },
             thread: built.thread,
             prompt: `${problem}\n\nFix it on \`${branch}\`, push, and submit the pull request's URL again.`,
             returns: Built,

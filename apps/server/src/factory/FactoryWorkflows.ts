@@ -115,7 +115,7 @@ export const layer = Layer.effect(
 /**
  * Starts a run for each Ready, unblocked build task of a project whose factory is on: at boot,
  * when a task is filed or changes, and when a project's factory is turned on. A run's key is the
- * task and its generation, so starting one twice is the same run. A dropped task's run is
+ * task and its generation, so starting one twice is the same run. A task someone drops has its run
  * cancelled.
  */
 export const starter = Layer.effectDiscard(
@@ -157,8 +157,12 @@ export const starter = Layer.effectDiscard(
     const settingsChanges = yield* settings.subscribeChanges;
     yield* sweep;
     yield* changes.pipe(
-      Stream.runForEach((task) =>
-        Effect.andThen(task.state === "dropped" ? cancelRuns(task) : Effect.void, sweep),
+      // A run that dropped its own task ends itself, and says why.
+      Stream.runForEach(({ task, by }) =>
+        Effect.andThen(
+          task.state === "dropped" && by.kind !== "factory" ? cancelRuns(task) : Effect.void,
+          sweep,
+        ),
       ),
       Effect.forkScoped,
     );

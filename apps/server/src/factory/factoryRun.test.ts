@@ -261,7 +261,10 @@ it.effect("any other failure asks Retry or Drop; Retry continues the thread, Dro
         assert.equal((yield* ended(workflows, runId)).status, "stopped");
       }),
     );
-    assert.equal(dropped.task.state, "dropped");
+    assert.deepStrictEqual(
+      [dropped.task.state, dropped.task.reason],
+      ["dropped", "the agent's turn was stopped: interrupted"],
+    );
     assert.deepStrictEqual(dropped.merges, []);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
@@ -290,6 +293,13 @@ it.effect("a thread that is gone hands off to a new worker through a handoff", (
       fresh?.prompt,
       "## Handoff from the previous agent\n\nHalf the cache is in; the tests are not.",
     );
+    // A worktree named after the first builder's branch would not start while that branch lives.
+    assert.deepStrictEqual(fresh?.launch?.workspace, {
+      type: "worktree",
+      baseRef: "main",
+      startFromOrigin: true,
+    });
+    assert.include(fresh?.prompt, "git push origin HEAD:factory/T3-1-");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

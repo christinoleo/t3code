@@ -27,9 +27,13 @@ it.effect(
           Effect.as(Queue.offer(started, options.idempotencyKey), {
             runId: options.idempotencyKey,
           }),
-        list: () =>
+        list: (query) =>
           Effect.succeed([
-            { runId: "run-a", workflow: "factory", status: "running" } as WorkflowRun,
+            {
+              runId: `run of ${query?.subject}`,
+              workflow: "factory",
+              status: "running",
+            } as WorkflowRun,
           ]),
         cancel: (runId) => Deferred.succeed(cancelled, runId),
       });
@@ -59,9 +63,13 @@ it.effect(
         }
         expect(yield* Queue.take(started)).toBe("factory/app/2/0");
 
+        // A run that drops its own task stops itself; only someone else's drop cancels it.
+        const cache = yield* file("Cache");
+        yield* tasks.transition(cache.id, "dropped", FACTORY);
+
         const panel = yield* tasks.byKey(APP, 2);
         yield* tasks.transition(panel.id, "dropped", { kind: "person", name: "you" });
-        expect(yield* Deferred.await(cancelled)).toBe("run-a");
+        expect(yield* Deferred.await(cancelled)).toBe(`run of ${panel.url}`);
       }).pipe(
         Effect.provide(
           starter.pipe(
