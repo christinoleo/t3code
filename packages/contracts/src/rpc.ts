@@ -450,6 +450,7 @@ import {
   WorkflowRunsAbout,
   WorkflowRunsAboutInput,
   WorkflowCounts,
+  WorkflowOpenQuestion,
   WorkflowRunsUpdate,
   WorkflowRunsSubscribeInput,
 } from "./workflow.ts";
@@ -659,6 +660,7 @@ export const WS_METHODS = {
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
+  workflowsOpenQuestions: "workflows.openQuestions",
   workflowsGet: "workflows.get",
   workflowsAbout: "workflows.about",
   workflowsAnswer: "workflows.answer",
@@ -2419,6 +2421,13 @@ const WsWorkflowsCountsRpc = Rpc.make(WS_METHODS.workflowsCounts, {
   stream: true,
 });
 
+const WsWorkflowsOpenQuestionsRpc = Rpc.make(WS_METHODS.workflowsOpenQuestions, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(WorkflowOpenQuestion),
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsFactorySourcesSubscribeRpc = Rpc.make(WS_METHODS.factorySourcesSubscribe, {
   payload: Schema.Struct({}),
   success: FactorySources,
@@ -2653,6 +2662,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
+  WsWorkflowsOpenQuestionsRpc,
   WsFactorySourcesSubscribeRpc,
   WsWorkflowsGetRpc,
   WsWorkflowsAboutRpc,

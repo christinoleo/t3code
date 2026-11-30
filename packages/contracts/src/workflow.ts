@@ -187,6 +187,14 @@ export const WorkflowCounts = Schema.Struct({
   total: Schema.Number,
 });
 export type WorkflowCounts = typeof WorkflowCounts.Type;
+
+export const WorkflowOpenQuestion = Schema.Struct({
+  runId: Schema.String,
+  name: Schema.String,
+  title: Schema.String,
+  askedAt: Schema.String,
+});
+export type WorkflowOpenQuestion = typeof WorkflowOpenQuestion.Type;
 export type WorkflowRunsSnapshot = typeof WorkflowRunsSnapshot.Type;
 
 /** What changed in the runs list since the last frame a watcher was sent. */

@@ -175,7 +175,11 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { useFactoryThreadKeys, useUnfiledFactoryWorkerStates } from "./factory/factorySources";
+import {
+  useFactoryNeedsYouThreadKeys,
+  useFactoryThreadKeys,
+  useUnfiledFactoryWorkerStates,
+} from "./factory/factorySources";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -424,6 +428,7 @@ interface SidebarThreadPartitionInput {
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly factoryThreadKeys: ReadonlySet<string>;
+  readonly factoryNeedsYouKeys: ReadonlySet<string>;
   readonly factoryWorkerKeys: ReadonlyMap<string, unknown>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
@@ -584,12 +589,14 @@ function useSidebarThreads(input: {
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
   const factoryThreadKeys = useFactoryThreadKeys();
+  const factoryNeedsYouKeys = useFactoryNeedsYouThreadKeys();
   const factoryWorkerKeys = useUnfiledFactoryWorkerStates();
   const partition = partitionSidebarThreads({
     threads,
     scope,
     delegatedUnderParent,
     factoryThreadKeys,
+    factoryNeedsYouKeys,
     factoryWorkerKeys,
     serverConfigs,
     connectedEnvironmentIds,
@@ -810,7 +817,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       );
     } else {
       const section = resolveSidebarThreadSection({
-        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
+        snoozed:
+          configLoaded &&
+          effectiveSnoozed(thread, { now: preciseNow }) &&
+          !input.factoryNeedsYouKeys.has(threadKey),
         settled:
           configLoaded &&
           thread.settledOverride === "settled" &&

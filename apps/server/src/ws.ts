@@ -2428,6 +2428,7 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSubscribe]: (input) =>
           input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch),
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
+        [WS_METHODS.workflowsOpenQuestions]: (_input) => workflows.openQuestions,
         [WS_METHODS.factorySourcesSubscribe]: (_input) => factorySources.watch,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
