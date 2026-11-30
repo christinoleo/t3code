@@ -1,7 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { EnvironmentId, ThreadId } from "./baseSchemas.ts";
-import { type FactorySources, unfiledFactoryWorkers } from "./factory.ts";
+import {
+  factoryThreadState,
+  type FactorySources,
+  type TaskState,
+  unfiledFactoryWorkers,
+} from "./factory.ts";
 
 const worker = (threadId: string, step: string) => ({
   threadId: ThreadId.make(threadId),
@@ -10,7 +15,7 @@ const worker = (threadId: string, step: string) => ({
   running: false,
 });
 
-const task = (key: string, state: "building" | "needs-you", workers: string[]) => ({
+const task = (key: string, state: TaskState, workers: string[]) => ({
   key,
   title: key,
   state,
@@ -42,5 +47,22 @@ describe("unfiledFactoryWorkers", () => {
       ["review", "needs-you"],
       ["build", "open"],
     ]);
+  });
+});
+
+describe("factoryThreadState", () => {
+  const filed = (...states: TaskState[]) => ({
+    threadId: ThreadId.make("filer"),
+    environmentId: EnvironmentId.make("env"),
+    tasks: states.map((state, index) => task(`T3-${index + 1}`, state, [])),
+  });
+
+  it("shows nothing once every task the thread filed is closed", () => {
+    expect(factoryThreadState(filed("done", "dropped"))).toBeNull();
+  });
+
+  it("shows the open tasks' state, ignoring closed ones", () => {
+    expect(factoryThreadState(filed("done", "building"))).toBe("open");
+    expect(factoryThreadState(filed("done", "needs-you", "reviewing"))).toBe("needs-you");
   });
 });
