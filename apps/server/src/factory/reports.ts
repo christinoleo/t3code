@@ -42,6 +42,7 @@ export const TriageReport = Schema.Union([
     outcome: Schema.Literal("file"),
     title: Schema.String,
     body: Schema.String,
+    ui: Schema.Boolean,
     decisions,
   }),
   Schema.Struct({ outcome: Schema.Literal("drop"), why: Schema.String, decisions }),
