@@ -122,8 +122,9 @@ export const unfiledFactoryWorkers = (sources: FactorySources) =>
 export const factoryThreadState = (
   source: FactorySourceThread | undefined,
 ): FactoryThreadState | null => {
-  if (source === undefined) return null;
-  return source.tasks.some((task) => task.state === "needs-you") ? "needs-you" : "open";
+  const open = source?.tasks.filter((task) => TASK_STATES[task.state].category === "open") ?? [];
+  if (open.length === 0) return null;
+  return open.some((task) => task.state === "needs-you") ? "needs-you" : "open";
 };
 
 /** A call a worker made on its own, kept on the task for audit. */
