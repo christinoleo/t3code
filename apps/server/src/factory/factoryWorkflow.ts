@@ -116,6 +116,10 @@ type Facts = Readonly<Record<string, string>>;
 
 export const MAIN = "main";
 const epicBranch = (key: string) => `epic/${key}`;
+const keyUniqueAcrossStores = (task: Pick<Task, "number" | "createdAt">) =>
+  `${displayKey(task)}-${Date.parse(task.createdAt).toString(36)}`;
+export const taskBranch = (task: Pick<Task, "number" | "createdAt">, generation: number) =>
+  `factory/${keyUniqueAcrossStores(task)}${generation === 0 ? "" : `-g${generation}`}`;
 const CLOSED_CHECK = Duration.minutes(10);
 
 /** Instructions live in the skill's markdown; a brief carries only the task's facts. */
@@ -606,7 +610,11 @@ const taskWorkflow = (deps: FactoryDeps) =>
       // which a retried round's would. An earlier generation's branch outlives it.
       const branch = task.integration
         ? epicBranch(task.key)
-        : `factory/${task.key}${payload.generation === 0 ? "" : `-g${payload.generation}`}`;
+        : yield* step(
+            "branch",
+            { returns: Schema.String },
+            Effect.map(deps.tasks.get(id), (found) => taskBranch(found, payload.generation)),
+          );
       const branchFacts = {
         "Base branch": base,
         Branch: branch,
