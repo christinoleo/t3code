@@ -103,9 +103,11 @@ function FactoryTaskRow(props: {
   const needsYou = task.state === "needs-you";
   return (
     <li className="py-0.5">
-      <div className="flex h-7 min-w-0 items-center gap-2 px-2.5 text-sm">
+      <div className="flex min-h-7 min-w-0 items-baseline gap-2 px-2.5 py-1 text-sm">
         <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{task.key}</span>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">{task.title}</span>
+        <span className="min-w-0 flex-1 font-medium wrap-break-word text-foreground/85">
+          {task.title}
+        </span>
         <span
           className={
             needsYou
