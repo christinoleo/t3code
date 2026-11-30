@@ -10,19 +10,21 @@ import {
 } from "./workflowQuestions.logic";
 
 export const workflowQuestionsAtom = Atom.make((get): ReadonlyArray<EnvironmentWorkflowQuestions> =>
-  get(environmentSummaries.connectedEnvironmentIdsAtom)
-    .filter(
-      (environmentId) =>
-        get(serverEnvironment.settingsValueAtom(environmentId))?.workflowsEnabled === true,
-    )
-    .map((environmentId) => ({
-      environmentId,
-      questions: Option.getOrNull(
-        AsyncResult.value(
-          get(serverEnvironment.workflowOpenQuestions({ environmentId, input: {} })),
-        ),
-      ),
-    })),
+  get(environmentSummaries.environmentsAtom).flatMap(
+    ({ environmentId, isEnabled, connectionState }): EnvironmentWorkflowQuestions[] => {
+      const workflowsEnabled = get(
+        serverEnvironment.settingsValueAtom(environmentId),
+      )?.workflowsEnabled;
+      if (!isEnabled || workflowsEnabled === false) return [];
+      // An environment that is reconnecting or still loading stays listed as unknown, so its
+      // questions neither close nor count as new when it lists them again.
+      if (connectionState !== "connected" || workflowsEnabled !== true) {
+        return [{ environmentId, questions: null }];
+      }
+      const open = get(serverEnvironment.workflowOpenQuestions({ environmentId, input: {} }));
+      return [{ environmentId, questions: Option.getOrNull(AsyncResult.value(open)) }];
+    },
+  ),
 ).pipe(Atom.withLabel("workflows:open-questions"));
 
 export function useWorkflowQuestionCount(): number {

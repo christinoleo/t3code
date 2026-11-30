@@ -8,6 +8,7 @@ import { m } from "../../i18n/messages";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
+  notificationTag,
   playNotificationSound,
   setWorkflowQuestionBadge,
 } from "../../threadNotifications";
@@ -96,7 +97,7 @@ export function startWorkflowQuestionNotifications(
     try {
       const notification = new Notification(title, {
         body: question.title,
-        tag: `workflow-question:${key}`,
+        tag: notificationTag(`workflow-question:${key}`),
         silent: true,
       });
       shown.set(key, { notification });
