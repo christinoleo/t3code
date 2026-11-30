@@ -1007,6 +1007,115 @@ it.effect("a project with no check command merges without checking the merge", (
   }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
+const uiTaskAgents = (verified: Schema.Json, started: Array<Started>) =>
+  scripted(
+    (step) =>
+      kindOf(step) === "review"
+        ? { outcome: "approve", decisions: [] }
+        : kindOf(step) === "verify"
+          ? verified
+          : { outcome: "pull-request", url: PULL_REQUEST, decisions: [] },
+    started,
+  );
+
+it.effect("a merged UI task is verified on main, and its pass shows on the task before Done", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+    const task = yield* tasks.create(
+      { scope: ProjectId.make("alpha"), title: "Ship it", body: "", labels: [TASK_LABEL.ui] },
+      PERSON,
+    );
+    const landed = { merged: false };
+    const started: Array<Started> = [];
+    const agents = uiTaskAgents(
+      { outcome: "passed", seen: "The Ship button shows in the header.", decisions: [] },
+      started,
+    );
+
+    yield* runFactory(
+      depsOver(tasks, settings),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        const run = yield* taskRun;
+        yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+      }),
+      { agents, forge: mergeableForge(task, landed) },
+    );
+
+    expect(started.map((input) => input.origin.step)).toEqual(["build/1", "review/1", "verify/1"]);
+    const verify = started.find((input) => input.origin.step === "verify/1")!;
+    expect(verify.prompt).toContain("Use the `verify` skill");
+    expect(verify.prompt).toContain("Merged into: main");
+    expect(verify.launch?.workspace).toMatchObject({ baseRef: "main", startFromOrigin: true });
+    const { entries } = yield* tasks.timeline(task.id);
+    expect(statesOf(entries)).toEqual(["ready>building", "building>reviewing", "reviewing>done"]);
+    const comment = entries.findLast((entry) => entry.type === "comment");
+    expect(comment?.type === "comment" ? comment.body : "").toContain(
+      "The Ship button shows in the header.",
+    );
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect(
+  "a UI task whose check fails on main files a fix that blocks it, and ends Done once the fix is",
+  () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const alpha = ProjectId.make("alpha");
+      const task = yield* tasks.create(
+        { scope: alpha, title: "Ship it", body: "", labels: [TASK_LABEL.ui] },
+        PERSON,
+      );
+      const check = "Given a thread, when Leo opens it, then the Ship button shows";
+      const landed = { merged: false };
+      const agents = uiTaskAgents(
+        { outcome: "failed", check, seen: "The header has no Ship button.", decisions: [] },
+        [],
+      );
+      let fix: FactoryTasks.Task | undefined;
+      let whileFixing: FactoryTasks.Task | undefined;
+
+      yield* runFactory(
+        depsOver(tasks, settings),
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* startedBy(yield* tickAt(0));
+          const run = yield* taskRun;
+          yield* workflows.waitFor(
+            run.runId,
+            (found) => found.detail === "sleep verify/1/fix-wait/1",
+          );
+          const { items } = yield* tasks.list({ scope: alpha, state: "open", limit: 10 });
+          fix = items.find((found) => found.id !== task.id)!;
+          whileFixing = yield* tasks.get(task.id);
+          const fixRun = { kind: "factory", runId: "fix" } as const;
+          yield* tasks.transition(fix.id, "building", fixRun);
+          yield* tasks.transition(fix.id, "done", fixRun);
+          yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+        }),
+        { agents, forge: mergeableForge(task, landed) },
+      );
+
+      expect(fix!.labels).toContain(TASK_LABEL.ui);
+      expect(fix!.body).toContain(check);
+      expect(fix!.body).toContain("The header has no Ship button.");
+      expect(whileFixing!.state).toBe("reviewing");
+      expect(whileFixing!.blocked).toBe(true);
+      expect((yield* tasks.relations(task.id)).blockedBy.map((found) => found.id)).toEqual([
+        fix!.id,
+      ]);
+      const { entries } = yield* tasks.timeline(task.id);
+      const failure = entries.findLast((entry) => entry.type === "comment");
+      expect(failure?.type === "comment" ? failure.body : "").toMatch(
+        new RegExp(`failed:\\*\\* ${check}[^]*no Ship button[^]*${FactoryTasks.displayKey(fix!)}`),
+      );
+      expect((yield* tasks.get(task.id)).state).toBe("done");
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
 it.effect("cancelling a task's run drops the task", () =>
   Effect.gen(function* () {
     const tasks = yield* FactoryTasks.FactoryTasks;
@@ -1591,6 +1700,7 @@ it.effect(
           const input = started.find((found) => found.key === turn.turnId)!;
           const key = keyOf(input);
           const reviewing = input.prompt.includes("maestro-reviewer");
+          const verifying = input.prompt.includes("`verify` skill");
           return Effect.as(
             !reviewing && key === FactoryTasks.displayKey(children[0]!)
               ? // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- runFactory advances the TestClock forever, so this build outlasts its 1-minute slow line.
@@ -1602,11 +1712,13 @@ it.effect(
               reply: "",
               output: reviewing
                 ? { outcome: "approve", decisions: [decided(`${key} reviewed`)] }
-                : {
-                    outcome: "pull-request",
-                    url: urlOf(key),
-                    decisions: [decided(`${key} built`)],
-                  },
+                : verifying
+                  ? { outcome: "passed", seen: "Both children work together.", decisions: [] }
+                  : {
+                      outcome: "pull-request",
+                      url: urlOf(key),
+                      decisions: [decided(`${key} built`)],
+                    },
             },
           );
         },
@@ -1701,6 +1813,7 @@ it.effect(
       expect(entries.flatMap((entry) => (entry.type === "attempt" ? [entry.phase] : []))).toEqual([
         "build",
         "final-review",
+        "verify",
       ]);
       const digest = entries.findLast((entry) => entry.type === "comment");
       for (const what of [

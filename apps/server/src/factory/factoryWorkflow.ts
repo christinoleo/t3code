@@ -43,7 +43,7 @@ import {
   TaskId,
 } from "./FactoryTasks.ts";
 import * as FactoryIntake from "./intake/IntakeSource.ts";
-import { ReviewReport, TicketReport, TriageReport, WorkerReport } from "./reports.ts";
+import { ReviewReport, TicketReport, TriageReport, VerifyReport, WorkerReport } from "./reports.ts";
 import { type Actor, isOpen } from "./taskModel.ts";
 import * as TrackerMirror from "./TrackerMirror.ts";
 
@@ -116,7 +116,7 @@ type Facts = Readonly<Record<string, string>>;
 
 export const MAIN = "main";
 const epicBranch = (key: string) => `epic/${key}`;
-const RETRO_CHECK = Duration.minutes(10);
+const CLOSED_CHECK = Duration.minutes(10);
 
 /** Instructions live in the skill's markdown; a brief carries only the task's facts. */
 const briefFor = (skill: string, task: Brief, settings: FactoryProjectSettings, facts: Facts) =>
@@ -167,6 +167,31 @@ const judgeTicket = (report: TicketReport): Judged =>
     : report.outcome === "session"
       ? { _tag: "opened-session", detail: report.opening }
       : { _tag: "gave-up", detail: `${report.why} Try next: ${report.tryNext}` };
+
+const judgeVerify = (report: VerifyReport): Judged =>
+  report.outcome === "passed"
+    ? { _tag: "done", detail: report.seen }
+    : report.outcome === "failed"
+      ? { _tag: "done", detail: `${report.check} failed: ${report.seen}` }
+      : report.outcome === "needs-you"
+        ? { _tag: "needs-you", detail: report.question }
+        : { _tag: "gave-up", detail: `${report.why} Try next: ${report.tryNext}` };
+
+const fixBriefFor = (
+  task: Brief,
+  base: string,
+  failed: Extract<VerifyReport, { outcome: "failed" }>,
+) =>
+  [
+    "## Why",
+    `After [${task.key}](${task.url}) merged into \`${base}\`, the agent that drove it in a real client found this check failing:\n\n> ${failed.check}\n\nWhat it saw: ${failed.seen}`,
+    "## What the user sees when it's done",
+    `What ${task.key} promised: the check above holds on \`${base}\`.`,
+    "## Done means",
+    `- ${failed.check}`,
+    "## Known so far (writer's guesses)",
+    `Read ${task.key} for the rest of what it was meant to do; this task fixes only the failing check.`,
+  ].join("\n\n");
 
 const needsYouWait = (nth: number) => `needs-you/${nth}`;
 
@@ -458,7 +483,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
 
       const attempts: Partial<Record<Phase, number>> = {};
       const phase = Effect.fn("factory.phase")(function* <A>(
-        kind: "build" | "fix" | "review" | "final-review" | "research" | "session" | "triage",
+        kind: Phase,
         budget: number,
         judge: (report: A) => Judged,
         decisionsOf: (report: A) => ReadonlyArray<Decision>,
@@ -472,7 +497,11 @@ const taskWorkflow = (deps: FactoryDeps) =>
         let facts = given;
         let exclude: ReadonlyArray<string> = [];
         while (true) {
-          yield* enter(kind === "review" || kind === "final-review" ? "reviewing" : "building");
+          yield* enter(
+            kind === "review" || kind === "final-review" || kind === "verify"
+              ? "reviewing"
+              : "building",
+          );
           // These skills write to the task store, which issue tools reach only on its own server.
           const placed = yield* place(
             provider(),
@@ -876,6 +905,105 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
       });
 
+      const verify = Effect.fnUntraced(function* () {
+        let facts: Facts = {};
+        for (let round = 1; ; round++) {
+          const { report } = yield* phase(
+            "verify",
+            budgets.review,
+            judgeVerify,
+            (found: VerifyReport) => found.decisions,
+            builder,
+            (given, at) => ({
+              brief: briefFor("verify", task, settings, { "Merged into": base, ...given }),
+              title: `Verify ${task.key}: ${task.title}`,
+              returns: VerifyReport,
+              ...model(),
+              ...where(at),
+              workspace: { type: "worktree", baseRef: base, startFromOrigin: true },
+            }),
+            facts,
+          );
+          facts = {};
+          if (report.outcome === "passed") {
+            return yield* step(
+              `verify/${round}/passed`,
+              { returns: Schema.Void },
+              Effect.gen(function* () {
+                if (!ours(yield* deps.tasks.get(id))) return;
+                yield* deps.tasks.comment(
+                  id,
+                  `**Verified on \`${base}\`:** every check in Done means passed.\n\n${report.seen}`,
+                  by,
+                );
+              }),
+            );
+          }
+          if (report.outcome !== "failed") continue;
+          const fix = yield* step(
+            `verify/${round}/fix`,
+            { returns: Schema.Struct({ id: TaskId, key: Schema.String, url: Schema.String }) },
+            Effect.gen(function* () {
+              const { parent } = yield* deps.tasks.get(id);
+              const landsOnEpic = task.epics.length > 0;
+              const filed = yield* deps.tasks.create(
+                {
+                  scope: task.scope,
+                  kind: "build",
+                  title: `Fix ${task.key} on ${base}: ${task.title}`,
+                  body: fixBriefFor(task, base, report),
+                  labels: [TASK_LABEL.ui],
+                  parent: landsOnEpic ? (parent ?? undefined) : undefined,
+                },
+                by,
+              );
+              return { id: filed.id, key: displayKey(filed), url: filed.url };
+            }),
+          );
+          yield* step(
+            `verify/${round}/blocked`,
+            { returns: Schema.Void },
+            Effect.gen(function* () {
+              const { blockedBy } = yield* deps.tasks.relations(id);
+              if (blockedBy.some((blocker) => blocker.id === fix.id)) return;
+              yield* deps.tasks.update(
+                id,
+                { blockedBy: [...blockedBy.map((blocker) => blocker.id), fix.id] },
+                by,
+              );
+            }),
+          );
+          yield* step(
+            `verify/${round}/failed`,
+            { returns: Schema.Void },
+            deps.tasks
+              .comment(
+                id,
+                `**Verify on \`${base}\` failed:** ${report.check}\n\nWhat the agent saw: ${report.seen}\n\nFiled [${fix.key}](${fix.url}) to fix it.`,
+                by,
+              )
+              .pipe(Effect.asVoid),
+          );
+          for (let checks = 1; ; checks++) {
+            const fixed = yield* step(
+              `verify/${round}/fixed/${checks}`,
+              { returns: Schema.NullOr(Schema.Boolean) },
+              Effect.map(deps.tasks.get(fix.id), (found) =>
+                isOpen(found.state) ? null : found.state === "done",
+              ),
+            );
+            if (fixed === true) return;
+            if (fixed === false) {
+              facts = yield* needsYou(
+                `its fix ${fix.key} was dropped, so "${report.check}" may still fail on ${base}. Retry verifies it again.`,
+              );
+              break;
+            }
+            yield* sleep(`verify/${round}/fix-wait/${checks}`, CLOSED_CHECK);
+          }
+        }
+      });
+
       const postResolutionOnce = (resolution: string, by: Actor) =>
         step(
           "resolution",
@@ -983,11 +1111,10 @@ Filed by the triage of [${task.key}](${task.url}).`,
         yield* postResolutionOnce(`Filed ${filed} to build.`, by);
       });
 
-      yield* task.kind === "build"
-        ? build()
-        : task.labels.includes(TASK_LABEL.triage)
-          ? triage()
-          : ticket();
+      if (task.kind === "build") {
+        yield* build();
+        if (task.integration || task.labels.includes(TASK_LABEL.ui)) yield* verify();
+      } else yield* task.labels.includes(TASK_LABEL.triage) ? triage() : ticket();
       yield* move("done");
       yield* settleThreads;
       if (!task.integration) return;
@@ -1017,7 +1144,7 @@ Filed by the triage of [${task.key}](${task.url}).`,
           Effect.map(deps.tasks.get(retro.id), (found) => !isOpen(found.state)),
         );
         if (closed) break;
-        yield* sleep(`retro-wait/${checks}`, RETRO_CHECK);
+        yield* sleep(`retro-wait/${checks}`, CLOSED_CHECK);
       }
       yield* step(
         "digest/comment",

@@ -54,3 +54,21 @@ export const TriageReport = Schema.Union([
   }),
 ]);
 export type TriageReport = typeof TriageReport.Type;
+
+export const VerifyReport = Schema.Union([
+  Schema.Struct({ outcome: Schema.Literal("passed"), seen: Schema.String, decisions }),
+  Schema.Struct({
+    outcome: Schema.Literal("failed"),
+    check: Schema.String,
+    seen: Schema.String,
+    decisions,
+  }),
+  Schema.Struct({ outcome: Schema.Literal("needs-you"), question: Schema.String, decisions }),
+  Schema.Struct({
+    outcome: Schema.Literal("gave-up"),
+    why: Schema.String,
+    tryNext: Schema.String,
+    decisions,
+  }),
+]);
+export type VerifyReport = typeof VerifyReport.Type;
