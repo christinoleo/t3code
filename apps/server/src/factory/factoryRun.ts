@@ -34,6 +34,8 @@ export const TaskFacts = Schema.Struct({
 export type TaskFacts = typeof TaskFacts.Type;
 
 const Built = Schema.Struct({ pullRequest: Schema.String });
+/** A task too big for one PR, filed as smaller tasks instead, by their keys. */
+const Split = Schema.Struct({ split: Schema.Array(Schema.String) });
 const Review = Schema.Struct({
   verdict: Schema.Literals(["approve", "changes"]),
   /** What to change, for `changes`. */
@@ -57,7 +59,12 @@ export interface FactoryDeps {
   /** Null once the task is gone. */
   readonly task: (key: TaskKey) => Outside<TaskFacts | null>;
   /** False when the task's state or generation no longer allows the move, as after a drop. */
-  readonly move: (key: TaskKey, to: TaskState, runId: string) => Outside<boolean>;
+  readonly move: (
+    key: TaskKey,
+    to: TaskState,
+    runId: string,
+    reason: string | undefined,
+  ) => Outside<boolean>;
   readonly settings: (scope: string) => Outside<FactoryProjectSettings>;
   /** The base branch's head on origin, fetched now. */
   readonly baseHead: (scope: string) => Outside<string>;
@@ -109,9 +116,13 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
           ...(pr === undefined ? [] : [{ label: "Pull request", url: pr }]),
         ];
         let moves = 0;
-        const move = (to: TaskState) =>
+        const move = (to: TaskState, reason?: string) =>
           Effect.flatMap(
-            step(`move/${moves++}/${to}`, { returns: Schema.Boolean }, deps.move(key, to, run.id)),
+            step(
+              `move/${moves++}/${to}`,
+              { returns: Schema.Boolean },
+              deps.move(key, to, run.id, reason),
+            ),
             (moved) => (moved ? Effect.void : stop(`${name} was dropped or revived meanwhile.`)),
           );
         let asked = 0;
@@ -223,7 +234,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
             `Use the \`maestro-worker\` skill to build ${name}: ${task.title}`,
             `Task: ${task.url}`,
             `Branch: \`${branch}\`, which your worktree is on, from origin/${MAIN}. Push it, and open the pull request against ${MAIN}.`,
-            `Submit with \`t3_submit_output\`: the pull request's URL.`,
+            `Submit with \`t3_submit_output\`: the pull request's URL, or the keys of the tasks you split it into.`,
             ``,
             task.body,
           ].join("\n"),
@@ -231,14 +242,20 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
         const buildTimeout = budgets.buildTimeoutMinutes;
 
         yield* move("building");
-        let built = yield* job("build", {
+        const first = yield* job("build", {
           fresh: builder,
           thread: undefined,
           prompt: "",
-          returns: Built,
+          returns: Schema.Union([Built, Split]),
           timeoutMinutes: buildTimeout,
           pr: undefined,
         });
+        if ("split" in first.value) {
+          const parts = first.value.split.join(", ");
+          yield* move("done", `Split into ${parts}.`);
+          return `split into ${parts}`;
+        }
+        let built = { thread: first.thread, value: first.value };
         let pr = built.value.pullRequest;
         let reviewer: AgentThread | undefined;
         let fixRounds = 0;

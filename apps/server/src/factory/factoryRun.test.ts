@@ -37,7 +37,11 @@ const CREATED_AT = "2026-11-30T10:00:00.000Z";
 const SETTINGS = Schema.decodeSync(FactoryProjectSettings)({ enabled: true, checkCommand: "" });
 
 const world = (script: Script) => {
-  const task = { state: "ready" as TaskState, generation: 0 };
+  const task = {
+    state: "ready" as TaskState,
+    generation: 0,
+    reason: undefined as string | undefined,
+  };
   const starts: Array<{ readonly step: string; readonly input: Started }> = [];
   const results = new Map<string, Partial<AgentResult>>();
   const merges: Array<string> = [];
@@ -53,10 +57,11 @@ const world = (script: Script) => {
         url: "https://app.t3.codes/issues?scope=app&key=1",
         createdAt: CREATED_AT,
       }),
-    move: (_key, to) =>
+    move: (_key, to, _runId, reason) =>
       Effect.sync(() => {
         if (task.state === "dropped") return false;
         task.state = to;
+        task.reason = reason;
         return true;
       }),
     settings: () => Effect.succeed(SETTINGS),
@@ -284,6 +289,24 @@ it.effect("a thread that is gone hands off to a new worker through a handoff", (
     assert.include(
       fresh?.prompt,
       "## Handoff from the previous agent\n\nHalf the cache is in; the tests are not.",
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a task split into smaller tasks ends Done as split, with no PR and no question", () =>
+  Effect.gen(function* () {
+    const setup = world(() => ({ output: { split: ["T3-2", "T3-3"] } }));
+    const done = yield* run(setup, (workflows) =>
+      Effect.flatMap(startRun(workflows), (started) => ended(workflows, started.runId)),
+    );
+    assert.deepStrictEqual([done.status, done.result], ["completed", "split into T3-2, T3-3"]);
+    assert.deepStrictEqual(
+      [setup.task.state, setup.task.reason],
+      ["done", "Split into T3-2, T3-3."],
+    );
+    assert.deepStrictEqual(
+      [setup.starts.map((start) => start.step), setup.merges],
+      [["build/0/0"], []],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

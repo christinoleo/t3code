@@ -180,6 +180,7 @@ flowchart LR
   maestro_worker --> no_comments
   maestro_worker --> principles
   maestro_worker --> tdd
+  maestro_worker --> to_tickets
   maintain_verification_skill --> create_verification_skill
   modernize --> review_change
   no_comments --> architect

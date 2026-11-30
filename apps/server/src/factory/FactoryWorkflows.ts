@@ -66,10 +66,10 @@ export const layer = Layer.effect(
             Effect.catchTags({ TaskNotFoundError: () => Effect.succeed(null) }),
             outside,
           ),
-        move: (key, to, runId) =>
+        move: (key, to, runId, reason) =>
           Effect.flatMap(tasks.byKey(key.scope, key.number), (task) =>
             tasks
-              .transition(task.id, to, { kind: "factory", runId }, undefined, key.generation)
+              .transition(task.id, to, { kind: "factory", runId }, reason, key.generation)
               .pipe(
                 Effect.as(true),
                 Effect.catchTags({ TaskTransitionError: () => Effect.succeed(false) }),
