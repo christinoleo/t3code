@@ -1294,7 +1294,10 @@ it.effect(
           const workflows = yield* Workflows.Workflows;
           yield* startedBy(yield* tickAt(0));
           const run = yield* taskRun;
-          yield* workflows.waitFor(run.runId, (found) => found.detail === "sleep in-session/2/wait");
+          yield* workflows.waitFor(
+            run.runId,
+            (found) => found.detail === "sleep in-session/2/wait",
+          );
           expect(yield* workflows.questions).toEqual([]);
           expect((yield* tasks.get(task.id)).state).toBe("building");
 
@@ -1337,7 +1340,10 @@ it.effect(
           const workflows = yield* Workflows.Workflows;
           yield* startedBy(yield* tickAt(0));
           const run = yield* taskRun;
-          yield* workflows.waitFor(run.runId, (found) => found.detail === "sleep in-session/1/wait");
+          yield* workflows.waitFor(
+            run.runId,
+            (found) => found.detail === "sleep in-session/1/wait",
+          );
           yield* Ref.set(ended, true);
           yield* waitAsked(run.runId, 1);
           const [question] = yield* workflows.questions;

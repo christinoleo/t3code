@@ -123,7 +123,6 @@ const keyUniqueAcrossStores = (task: Pick<Task, "number" | "createdAt">) =>
 export const taskBranch = (task: Pick<Task, "number" | "createdAt">, generation: number) =>
   `factory/${keyUniqueAcrossStores(task)}${generation === 0 ? "" : `-g${generation}`}`;
 const CLOSED_CHECK = Duration.minutes(10);
-const SESSION_CHECK = Duration.minutes(1);
 const SessionCheck = Schema.Literals(["live", "resolved", "ended", "superseded"]);
 
 /** Instructions live in the skill's markdown; a brief carries only the task's facts. */
@@ -1059,6 +1058,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           });
         }
         // Leo works the ticket in the session's thread, so it asks nothing until that thread ends.
+        // Each wake replays the whole run, and a session can stay open for days, so it checks rarely.
         const session = done.thread;
         for (let checks = 1; ; checks++) {
           const now = yield* step(
@@ -1079,7 +1079,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           if (now === "superseded") return yield* superseded();
           if (now === "resolved") return;
           if (now === "ended") break;
-          yield* sleep(`in-session/${checks}/wait`, SESSION_CHECK);
+          yield* sleep(`in-session/${checks}/wait`, CLOSED_CHECK);
         }
         const answer = yield* raise(
           `its ${task.kind} session ended without resolving it.`,
