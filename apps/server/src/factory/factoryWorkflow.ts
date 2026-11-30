@@ -123,12 +123,19 @@ export const taskBranch = (task: Pick<Task, "number" | "createdAt">, generation:
 const CLOSED_CHECK = Duration.minutes(10);
 
 /** Instructions live in the skill's markdown; a brief carries only the task's facts. */
-const briefFor = (skill: string, task: Brief, settings: FactoryProjectSettings, facts: Facts) =>
+const briefFor = (
+  skill: string,
+  task: Brief,
+  settings: FactoryProjectSettings,
+  facts: Facts,
+  answers: ReadonlyArray<string>,
+) =>
   [
     `Use the \`${skill}\` skill for ${task.key} (${task.url}), run by the factory.`,
-    Object.entries(facts)
-      .map(([name, value]) => `${name}: ${value}`)
-      .join("\n"),
+    [
+      ...Object.entries(facts).map(([name, value]) => `${name}: ${value}`),
+      ...answers.map((said) => `Leo's answer: ${said}`),
+    ].join("\n"),
     `# ${task.title}\n\n${task.body}`,
     settings.instructions,
   ]
@@ -420,15 +427,18 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
         return given;
       });
+      const leosAnswers: Array<string> = [];
+      const brief = (skill: string, facts: Facts) =>
+        briefFor(skill, task, settings, facts, leosAnswers);
       const needsYou = Effect.fnUntraced(function* (reason: string, pullRequest?: string) {
         yield* settleThreads;
         const said = (yield* raise(reason, RETRY, pullRequest))?.reason?.trim() ?? "";
+        if (said !== "") leosAnswers.push(said);
         settings = yield* step(
           `settings/${asked}`,
           { returns: FactoryProjectSettings },
           deps.projectSettings(ProjectId.make(task.scope)),
         );
-        return said === "" ? {} : { "Leo's answer": said };
       });
 
       let placements = 0;
@@ -513,7 +523,8 @@ const taskWorkflow = (deps: FactoryDeps) =>
             kind === "research" || kind === "session" || kind === "triage",
           );
           if (placed._tag === "none") {
-            facts = { ...given, ...(yield* needsYou(placed.why, pullRequest)) };
+            yield* needsYou(placed.why, pullRequest);
+            facts = given;
             continue;
           }
           const at = placed.placement;
@@ -573,7 +584,8 @@ const taskWorkflow = (deps: FactoryDeps) =>
               return { report: tried.value, thread: tried.thread };
             }
             if (judged._tag === "needs-you") {
-              facts = { ...given, ...(yield* needsYou(detail, pullRequest)) };
+              yield* needsYou(detail, pullRequest);
+              facts = given;
               agentFailures = 0;
               infraStreak = 0;
               continue;
@@ -588,15 +600,13 @@ const taskWorkflow = (deps: FactoryDeps) =>
             facts = { ...given, "Last attempt": detail };
             continue;
           }
-          facts = {
-            ...given,
-            ...(yield* needsYou(
-              infra
-                ? `The ${kind} could not run ${infraStreak} times in a row: ${detail}`
-                : `The ${kind} failed ${agentFailures} times: ${detail}`,
-              pullRequest,
-            )),
-          };
+          yield* needsYou(
+            infra
+              ? `The ${kind} could not run ${infraStreak} times in a row: ${detail}`
+              : `The ${kind} failed ${agentFailures} times: ${detail}`,
+            pullRequest,
+          );
+          facts = given;
           agentFailures = 0;
           infraStreak = 0;
         }
@@ -649,7 +659,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             (report: WorkerReport) => report.decisions,
             builder,
             (facts, at) => ({
-              brief: briefFor("maestro-worker", task, settings, {
+              brief: brief("maestro-worker", {
                 ...branchFacts,
                 ...(pullRequest === undefined ? {} : { "Pull request": pullRequest }),
                 ...facts,
@@ -691,7 +701,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
               (report: ReviewReport) => report.decisions,
               () => reviewModel()?.instanceId ?? null,
               (facts, at) => ({
-                brief: briefFor("maestro-reviewer", task, settings, {
+                brief: brief("maestro-reviewer", {
                   ...branchFacts,
                   "Pull request": pullRequest,
                   ...facts,
@@ -735,11 +745,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
         let merges = 0;
         const spendRound = Effect.fnUntraced(function* (why: string) {
           if (++rounds <= budgets.fixRounds) return;
-          const answer = yield* needsYou(
-            `${why} That is past ${budgets.fixRounds} fix rounds.`,
-            pullRequest?.url,
-          );
-          facts = { ...facts, ...answer };
+          yield* needsYou(`${why} That is past ${budgets.fixRounds} fix rounds.`, pullRequest?.url);
           // The round that asked runs on Leo's answer, so it is the first of the fresh count.
           rounds = 1;
         });
@@ -749,7 +755,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           facts = {};
         });
         const lost = Effect.fnUntraced(function* (url: string, standing: "closed" | "stuck") {
-          facts = yield* needsYou(
+          yield* needsYou(
             standing === "closed" ? `${url} was closed.` : `The checks on ${url} did not settle.`,
             url,
           );
@@ -767,9 +773,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             ),
           ))
         ) {
-          facts = yield* needsYou(
-            `None of ${task.key}'s children is done, so it has nothing to merge.`,
-          );
+          yield* needsYou(`None of ${task.key}'s children is done, so it has nothing to merge.`);
         }
 
         while (true) {
@@ -786,7 +790,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
               ),
             );
             if (head.outcome === "failed" || head.value !== branch) {
-              facts = yield* needsYou(`${url} is not a pull request from ${branch}.`, url);
+              yield* needsYou(`${url} is not a pull request from ${branch}.`, url);
               continue;
             }
             pullRequest = { project: task.scope, url };
@@ -838,7 +842,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             ),
           );
           if (touched.outcome === "failed") {
-            facts = yield* needsYou(
+            yield* needsYou(
               `${base} could not be checked before merging: it failed ${budgets.infraRetries + 1} times in a row. Last error: ${touched.reason}. Make sure that checkout can fetch origin (no git command left running, no stale .git lock file), then retry.`,
               url,
             );
@@ -870,7 +874,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
               ),
             );
             if (checked.outcome === "failed") {
-              facts = yield* needsYou(
+              yield* needsYou(
                 `The checks on ${url} merged into ${base} could not run: they failed ${budgets.infraRetries + 1} times in a row. Last error: ${checked.reason}. Make sure that checkout can fetch origin and run \`${settings.checkCommand}\`, then retry.`,
                 url,
               );
@@ -909,12 +913,11 @@ const taskWorkflow = (deps: FactoryDeps) =>
             Effect.map(pullRequests.read(pullRequest), (found) => found.state === "merged"),
           );
           if (landed.outcome === "done" && landed.value) break;
-          facts = yield* needsYou(`${url} could not be merged: ${merged.reason}`, url);
+          yield* needsYou(`${url} could not be merged: ${merged.reason}`, url);
         }
       });
 
       const verify = Effect.fnUntraced(function* () {
-        let facts: Facts = {};
         for (let round = 1; ; round++) {
           const { report } = yield* phase(
             "verify",
@@ -923,16 +926,15 @@ const taskWorkflow = (deps: FactoryDeps) =>
             (found: VerifyReport) => found.decisions,
             builder,
             (given, at) => ({
-              brief: briefFor("verify", task, settings, { "Merged into": base, ...given }),
+              brief: brief("verify", { "Merged into": base, ...given }),
               title: `Verify ${task.key}: ${task.title}`,
               returns: VerifyReport,
               ...model(),
               ...where(at),
               workspace: { type: "worktree", baseRef: base, startFromOrigin: true },
             }),
-            facts,
+            {},
           );
-          facts = {};
           if (report.outcome === "passed") {
             return yield* step(
               `verify/${round}/passed`,
@@ -1002,7 +1004,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             );
             if (fixed === true) return;
             if (fixed === false) {
-              facts = yield* needsYou(
+              yield* needsYou(
                 `its fix ${fix.key} was dropped, so "${report.check}" may still fail on ${base}. Retry verifies it again.`,
               );
               break;
@@ -1035,7 +1037,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           (report: TicketReport) => report.decisions,
           builder,
           (facts, at) => ({
-            brief: briefFor("wayfinder", task, settings, {
+            brief: brief("wayfinder", {
               Kind: task.kind,
               "Base branch": base,
               ...facts,
@@ -1067,7 +1069,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
           (found: TriageReport) => found.decisions,
           builder,
           (facts, at) => ({
-            brief: briefFor("triage-issues", task, settings, {
+            brief: brief("triage-issues", {
               "Base branch": base,
               Source: untrusted ? "untrusted, so triage it read-only" : "trusted",
               ...facts,
