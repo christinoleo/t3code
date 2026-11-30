@@ -60,6 +60,8 @@ export interface PlacementNeed {
   readonly provider: string | null;
   /** Machines to pass over when another can run it: linked environment ids, or `HERE`. */
   readonly exclude: ReadonlyArray<string>;
+  /** Machines that start nothing now, however idle they read. */
+  readonly busy?: ReadonlyArray<string>;
 }
 
 /**
@@ -110,9 +112,9 @@ export const choosePlacement = (
     );
     return pool.find((candidate) => candidate.id === chosen);
   };
+  const open = eligible.filter((candidate) => !need.busy?.includes(candidate.id));
   const found =
-    choose(eligible.filter((candidate) => !need.exclude.includes(candidate.id))) ??
-    choose(eligible);
+    choose(open.filter((candidate) => !need.exclude.includes(candidate.id))) ?? choose(open);
   if (found === undefined) return { _tag: "full" };
   return {
     _tag: "placed",

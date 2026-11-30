@@ -88,7 +88,29 @@ export interface FactoryDeps {
   }) => Effect.Effect<void, Error>;
   readonly intake: ReadonlyArray<FactoryIntake.IntakeSource>;
   readonly version: Effect.Effect<AttemptVersion>;
+  /** Rebuilds and restarts this server from `main`; absent when it runs from no source checkout. */
+  readonly redeploy?: Redeploy;
 }
+
+export interface Redeploy {
+  /** Whether `origin/main` changes the factory's own code since the build this server runs. */
+  readonly behind: Effect.Effect<boolean, Error>;
+  /** Starts the rebuild, unless an agent turn or another update runs on this machine. */
+  readonly start: (runId: string) => Effect.Effect<typeof RedeployStart.Type>;
+  /** How `runId` ended; null while it runs. */
+  readonly result: (runId: string) => Effect.Effect<typeof RedeployResult.Type | null>;
+}
+
+export const RedeployStart = Schema.Union([
+  Schema.TaggedStruct("started", {}),
+  Schema.TaggedStruct("busy", {}),
+  Schema.TaggedStruct("failed", { detail: Schema.String }),
+]);
+export const RedeployResult = Schema.Struct({
+  succeeded: Schema.Boolean,
+  message: Schema.String,
+  logTail: Schema.String,
+});
 
 export const MergedCheck = Schema.Struct({ passed: Schema.Boolean, output: Schema.String });
 
@@ -225,6 +247,8 @@ const SESSION: ReadonlyArray<AskChoice> = [
 ];
 
 const LOAD_SHOWS_A_START_MS = 30_000;
+const redeployLease = store.entry("factory/redeploy/renewed-at", Schema.Number);
+const REDEPLOY_LEASE_LAPSES_AFTER = Duration.minutes(5);
 const lastStart = store.entry("factory/placement/last-start", Schema.Number);
 const OrphanThread = Schema.Struct({ threadId: Schema.String, environment: Schema.String });
 const ORPHANS = "factory/orphan/";
@@ -476,11 +500,15 @@ const taskWorkflow = (deps: FactoryDeps) =>
                   const machines = yield* Effect.option(deps.machines);
                   const now = yield* Clock.currentTimeMillis;
                   if (Option.isNone(machines)) return { _tag: "full" } as const;
+                  const redeploying = Option.exists(
+                    yield* redeployLease.get,
+                    (renewedAt) => now - renewedAt < Duration.toMillis(REDEPLOY_LEASE_LAPSES_AFTER),
+                  );
                   const chosen = choosePlacement(
                     hereOnly
                       ? machines.value.filter((machine) => machine.environment === undefined)
                       : machines.value,
-                    { project: task.scope, provider, exclude },
+                    { project: task.scope, provider, exclude, busy: redeploying ? [HERE] : [] },
                     now,
                   );
                   if (chosen._tag === "placed") yield* lastStart.set(now);
@@ -917,6 +945,71 @@ const taskWorkflow = (deps: FactoryDeps) =>
         }
       });
 
+      let redeploys = 0;
+      const redeploy = Effect.fnUntraced(function* (live: Redeploy) {
+        const renewLease = Effect.flatMap(Clock.currentTimeMillis, redeployLease.set);
+        const release = (nth: number, what: string) =>
+          step(`redeploy/${nth}/${what}/release`, { returns: Schema.Void }, redeployLease.delete);
+        while (true) {
+          const nth = ++redeploys;
+          const behind = yield* step.try(
+            `redeploy/${nth}/behind`,
+            {
+              returns: Schema.Boolean,
+              retry: { times: budgets.infraRetries, schedule: Schedule.exponential("2 seconds") },
+            },
+            live.behind,
+          );
+          if (behind.outcome === "failed") {
+            yield* needsYou(
+              `the factory could not tell whether ${base} changed its own code, so it may still run the old build: ${behind.reason}`,
+            );
+            continue;
+          }
+          if (!behind.value) return yield* release(nth, "current");
+          const runId = `factory-${run.id}-${nth}`;
+          const started = yield* step(
+            `redeploy/${nth}/start`,
+            { returns: RedeployStart },
+            Effect.andThen(renewLease, live.start(runId)),
+          );
+          if (started._tag === "busy") {
+            yield* sleep(`redeploy/${nth}/busy`, "1 minute");
+            continue;
+          }
+          if (started._tag === "failed") {
+            yield* release(nth, "unstarted");
+            yield* needsYou(
+              `the factory could not rebuild itself after merging its own code: ${started.detail}`,
+            );
+            continue;
+          }
+          let result: typeof RedeployResult.Type | null = null;
+          for (let checks = 1; result === null; checks++) {
+            result = yield* step(
+              `redeploy/${nth}/result/${checks}`,
+              { returns: Schema.NullOr(RedeployResult) },
+              Effect.andThen(renewLease, live.result(runId)),
+            );
+            if (result === null) yield* sleep(`redeploy/${nth}/wait/${checks}`, "30 seconds");
+          }
+          yield* release(nth, "ended");
+          if (result.succeeded) {
+            return yield* step(
+              `redeploy/${nth}/live`,
+              { returns: Schema.Void },
+              Effect.gen(function* () {
+                if (!ours(yield* deps.tasks.get(id))) return;
+                yield* deps.tasks.comment(id, `**Redeployed the factory:** ${result.message}`, by);
+              }),
+            );
+          }
+          yield* needsYou(
+            `the factory's rebuild after this merge failed, so it keeps running the previous build. ${result.message}\n\nEnd of the log:\n\n\`\`\`\n${result.logTail}\n\`\`\``,
+          );
+        }
+      });
+
       const verify = Effect.fnUntraced(function* () {
         for (let round = 1; ; round++) {
           const { report } = yield* phase(
@@ -1124,6 +1217,7 @@ Filed by the triage of [${task.key}](${task.url}).`,
 
       if (task.kind === "build") {
         yield* build();
+        if (base === MAIN && deps.redeploy !== undefined) yield* redeploy(deps.redeploy);
         if (task.integration || task.labels.includes(TASK_LABEL.ui)) yield* verify();
       } else yield* task.labels.includes(TASK_LABEL.triage) ? triage() : ticket();
       yield* move("done");

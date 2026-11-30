@@ -39,6 +39,14 @@ it("a machine passed over after a lost worker still takes it when every other on
   ).toEqual({ _tag: "placed", placement: { project: "here" } });
 });
 
+it("a machine redeploying starts nothing, so a task waits for it rather than asking Leo", () => {
+  const need = { project: "here", provider: null, exclude: [], busy: ["here"] };
+  expect(choosePlacement([machine(undefined, 0.05, "here")], need, 0)).toEqual({ _tag: "full" });
+  expect(
+    choosePlacement([machine(undefined, 0.05, "here"), machine("env-peer", 0.5, "there")], need, 0),
+  ).toEqual({ _tag: "placed", placement: { environment: "env-peer", project: "there" } });
+});
+
 it.effect("a machine reports only the projects a worker can still launch in", () =>
   Effect.gen(function* () {
     const report = yield* describeSelf;

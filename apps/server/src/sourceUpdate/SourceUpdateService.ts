@@ -8,11 +8,9 @@ import {
   type ServerProvider,
   type ServerRunSourceUpdateInput,
   type ServerRunSourceUpdateResult,
-  type ServerSourceUpdateResult,
   type ServerSourceUpdateStatus,
   defaultInstanceIdForDriver,
 } from "@t3tools/contracts";
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -20,36 +18,21 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ServerConfig from "../config.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProcessRunner from "../processRunner.ts";
+import type * as ProcessRunner from "../processRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ACTIVE_RUN_STATUSES } from "../orchestration-v2/ThreadManagementService.ts";
-import {
-  SOURCE_CHECKOUT_ENV,
-  SOURCE_UPDATE_SERVICE_ENV,
-  sourceCheckoutConfig,
-  sourceUpdateCommandConfig,
-  sourceUpdateServiceConfig,
-} from "./sourceCheckout.ts";
+import { SOURCE_CHECKOUT_ENV } from "./sourceCheckout.ts";
+import { makeSourceUpdateRun, parseSourceUpdateLog } from "./sourceUpdateRun.ts";
 
-const UPDATE_UNIT = "t3code-source-update";
 const FETCH_INTERVAL = Duration.minutes(5);
-// Bounds a run, restart wait included; clients give up on a run that outlives it.
-const SOURCE_UPDATE_MAX_RUNTIME = Duration.minutes(30);
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
-
-// No tty: a credential prompt would hang until the timeout, so git must fail instead.
-const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", LANGUAGE: "C" };
 
 export const PULL_UPSTREAM_PROMPT = `Merge upstream into this checkout. It is the source the T3 Code server you are running in is built from. Update stopped because \`upstream/main\` does not merge cleanly.
 
@@ -60,42 +43,6 @@ export const PULL_UPSTREAM_PROMPT = `Merge upstream into this checkout. It is th
 5. Push to \`origin main\`. Never push to \`upstream\` or open pull requests against it.
 
 Then stop. Do not build or restart the server; I press Update in the app once this is pushed.`;
-
-const STARTED_LINE = /^\[source-update\] started (\S+)$/;
-const RESULT_LINE = /^\[source-update\] (succeeded|failed) (\S+) (\S+)(?: (.*))?$/;
-
-/** The run `scripts/self-update.sh` last logged, and its outcome once it wrote one. */
-export const parseSourceUpdateLog = (
-  log: string,
-): { readonly lastRunId: string | null; readonly lastResult: ServerSourceUpdateResult | null } => {
-  let lastRunId: string | null = null;
-  let lastResult: ServerSourceUpdateResult | null = null;
-  for (const line of log.split("\n")) {
-    const trimmed = line.trim();
-    const started = STARTED_LINE.exec(trimmed);
-    if (started !== null) {
-      lastRunId = started[1]!;
-      lastResult = null;
-      continue;
-    }
-    const match = RESULT_LINE.exec(trimmed);
-    if (match === null || match[2] !== lastRunId) continue;
-    const finishedAt = DateTime.make(match[3]!);
-    if (Option.isNone(finishedAt)) continue;
-    lastResult = {
-      runId: match[2],
-      outcome: match[1] as ServerSourceUpdateResult["outcome"],
-      finishedAt: DateTime.formatIso(finishedAt.value),
-      message: match[4]?.trim() ?? "",
-    };
-  }
-  return { lastRunId, lastResult };
-};
-
-/** Whether `/proc/self/cgroup` puts this process inside the systemd unit `service`. */
-export const runsInSystemdUnit = (cgroup: string, service: string): boolean =>
-  service.length > 0 &&
-  cgroup.split("\n").some((line) => line.split("/").includes(`${service}.service`));
 
 /** Why an agent cannot be started here to resolve upstream conflicts, or null when it can. */
 const claudeUnavailableReason = (provider: ServerProvider | undefined): string | null => {
@@ -143,14 +90,8 @@ const failed = (detail: string) => (cause: unknown) =>
   new ServerSourceUpdateError({ reason: "failed", detail, cause });
 
 const make = Effect.gen(function* () {
-  const checkoutOption = yield* sourceCheckoutConfig;
-  const updateCommandOption = yield* sourceUpdateCommandConfig;
-  const serviceName = yield* sourceUpdateServiceConfig;
-  const config = yield* ServerConfig.ServerConfig;
-  const runner = yield* ProcessRunner.ProcessRunner;
-  const fs = yield* FileSystem.FileSystem;
+  const runOption = yield* makeSourceUpdateRun;
   const path = yield* Path.Path;
-  const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -158,7 +99,7 @@ const make = Effect.gen(function* () {
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const scope = yield* Effect.scope;
 
-  if (Option.isNone(checkoutOption)) {
+  if (Option.isNone(runOption)) {
     return SourceUpdateService.of({
       status: Effect.fail(unavailable),
       update: Effect.fn("SourceUpdateService.update")(function* (_input) {
@@ -167,46 +108,7 @@ const make = Effect.gen(function* () {
       cancel: Effect.fail(unavailable),
     });
   }
-  // Projects match on the resolved path, so a trailing slash or a symlink must not differ.
-  const checkout = yield* fs
-    .realPath(checkoutOption.value)
-    .pipe(Effect.orElseSucceed(() => checkoutOption.value));
-  const [updateProgram = path.join(checkout, "scripts", "self-update.sh"), ...updateArgs] =
-    Option.match(updateCommandOption, { onNone: () => [], onSome: tokenizeCliArgs });
-  const logPath = path.join(config.logsDir, "source-update.log");
-  // A dev stack opts in without running inside the unit; it must never restart that unit.
-  const restartService = yield* fs.readFileString("/proc/self/cgroup").pipe(
-    Effect.map((cgroup) => (runsInSystemdUnit(cgroup, serviceName) ? serviceName : "")),
-    Effect.orElseSucceed(() => ""),
-  );
-  const probeHost =
-    config.host === undefined || ["", "0.0.0.0", "::", "[::]"].includes(config.host)
-      ? "127.0.0.1"
-      : config.host;
-
-  const git = (args: ReadonlyArray<string>, timeout: Duration.Input = "30 seconds") =>
-    runner.run({ command: "git", args: ["-C", checkout, ...args], env: GIT_ENV, timeout });
-
-  // Update builds HEAD right before it restarts the server, so HEAD at startup is what runs.
-  const builtHead = yield* git(["rev-parse", "HEAD"]).pipe(
-    Effect.map((output) => (output.code === 0 ? output.stdout.trim() : null)),
-    Effect.orElseSucceed(() => null),
-  );
-
-  const systemdUnavailableReason = yield* Effect.cached(
-    Effect.gen(function* () {
-      const probes = yield* Effect.all(
-        [
-          runner.run({ command: "systemd-run", args: ["--version"] }),
-          runner.run({ command: "systemctl", args: ["--user", "show", "--property=Version"] }),
-        ],
-        { concurrency: "unbounded" },
-      ).pipe(Effect.option);
-      return Option.exists(probes, ([run, ctl]) => run.code === 0 && ctl.code === 0)
-        ? null
-        : "Update needs systemd-run and a systemd user manager (systemctl --user) on this server.";
-    }),
-  );
+  const { checkout, builtHead, git, systemdUnavailableReason, updateRunning } = runOption.value;
 
   const fetchedAt = yield* Ref.make<string | null>(null);
   const fetchState = yield* Ref.make({ inFlight: false, startedAtMs: null as number | null });
@@ -237,19 +139,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const updateRunning = runner
-    .run({ command: "systemctl", args: ["--user", "is-active", UPDATE_UNIT] })
-    .pipe(
-      Effect.map((output) =>
-        ["active", "activating", "reloading", "deactivating"].includes(output.stdout.trim()),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-
-  const lastRun = fs.readFileString(logPath).pipe(
-    Effect.map(parseSourceUpdateLog),
-    Effect.orElseSucceed(() => ({ lastRunId: null, lastResult: null })),
-  );
+  const lastRun = Effect.map(runOption.value.log, parseSourceUpdateLog);
 
   const claudeProvider = providers.getProviders.pipe(
     Effect.map((list) =>
@@ -308,13 +198,7 @@ const make = Effect.gen(function* () {
     };
   }).pipe(Effect.withSpan("SourceUpdateService.status"));
 
-  const hasActiveRun = sql<{ readonly active: number }>`
-    SELECT EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_runs
-      WHERE status IN ${sql.in(ACTIVE_RUN_STATUSES)}
-    ) AS active
-  `.pipe(
-    Effect.map((rows) => rows[0]?.active === 1),
+  const hasActiveRun = runOption.value.hasActiveRun.pipe(
     Effect.mapError(failed("Could not check for running turns.")),
   );
 
@@ -391,53 +275,23 @@ const make = Effect.gen(function* () {
           detail: "Agents are working on this server. Updating restarts it and stops their turns.",
         });
       }
-      yield* fs
-        .makeDirectory(config.logsDir, { recursive: true })
-        .pipe(Effect.mapError(failed(`Could not create ${config.logsDir}.`)));
       const runId = yield* random.uuidV4();
-      // A transient unit outside the server's cgroup, so the service restart does not kill it.
-      const output = yield* runner
-        .run({
-          command: "systemd-run",
-          args: [
-            "--user",
-            "--unit",
-            UPDATE_UNIT,
-            "--collect",
-            "--quiet",
-            `--working-directory=${checkout}`,
-            `--setenv=${SOURCE_CHECKOUT_ENV}=${checkout}`,
-            `--setenv=${SOURCE_UPDATE_SERVICE_ENV}=${restartService}`,
-            `--setenv=T3CODE_SOURCE_UPDATE_RUN_ID=${runId}`,
-            `--setenv=T3CODE_SOURCE_UPDATE_HOST=${probeHost}`,
-            `--setenv=T3CODE_SOURCE_UPDATE_PORT=${String(config.port)}`,
-            "-p",
-            `RuntimeMaxSec=${String(Duration.toSeconds(SOURCE_UPDATE_MAX_RUNTIME))}`,
-            // stderr inherits this descriptor; a second one on the file would overwrite it.
-            "-p",
-            `StandardOutput=truncate:${logPath}`,
-            updateProgram,
-            ...updateArgs,
-          ],
-        })
-        .pipe(Effect.mapError(failed("Could not start the update.")));
-      if (output.code !== 0) {
-        return yield* new ServerSourceUpdateError({
-          // Another request started the unit between the check above and this launch.
-          reason: output.stderr.includes("already") ? "update-running" : "failed",
-          detail: `Could not start the update: ${output.stderr.trim() || `systemd-run exited with ${String(output.code)}`}`,
-        });
-      }
-      return { runId };
+      const launched = yield* runOption.value.launch({ runId, upstream: "merge" });
+      if (launched._tag === "started") return { runId };
+      return yield* new ServerSourceUpdateError({
+        reason: launched._tag === "already-running" ? "update-running" : "failed",
+        detail:
+          launched._tag === "already-running" ? "An update is already running." : launched.detail,
+      });
     },
   );
 
   // The script logs the stop as a failure; systemd stops it the same way when RuntimeMaxSec ends.
   const cancel: SourceUpdateService["Service"]["cancel"] = Effect.gen(function* () {
     if (!(yield* updateRunning)) return;
-    const output = yield* runner
-      .run({ command: "systemctl", args: ["--user", "stop", UPDATE_UNIT], timeout: "2 minutes" })
-      .pipe(Effect.mapError(failed("Could not cancel the update.")));
+    const output = yield* runOption.value.stop.pipe(
+      Effect.mapError(failed("Could not cancel the update.")),
+    );
     if (output.code !== 0) {
       return yield* new ServerSourceUpdateError({
         reason: "failed",

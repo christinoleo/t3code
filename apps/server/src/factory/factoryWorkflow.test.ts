@@ -25,7 +25,7 @@ import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.
 import { unavailable, WorkflowForge, WorkflowForgeError } from "../workflows/WorkflowForge.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import { factoryEngine, runFactory } from "./factory.testkit.ts";
-import { type FactoryDeps, taskBranch } from "./factoryWorkflow.ts";
+import { type FactoryDeps, type Redeploy, taskBranch } from "./factoryWorkflow.ts";
 import type { Machine, MachineReport } from "./FactoryPlacement.ts";
 import { enabledProjects } from "./FactorySettings.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
@@ -99,7 +99,9 @@ const depsOver = (
   baseTouchedSinceFork: FactoryDeps["baseTouchedSinceFork"] = () => Effect.succeed(false),
   issues: MirrorIssues = fakeTracker().issues,
   ensureBranch: FactoryDeps["ensureBranch"] = () => Effect.void,
-  overrides: Partial<Pick<FactoryDeps, "machines" | "stopOrphan" | "checkMerged">> = {},
+  overrides: Partial<
+    Pick<FactoryDeps, "machines" | "stopOrphan" | "checkMerged" | "redeploy">
+  > = {},
 ): FactoryDeps => ({
   tasks,
   issues,
@@ -1052,6 +1054,140 @@ it.effect("a project with no check command merges without checking the merge", (
 
     expect(landed.merged).toBe(true);
     expect(checks).toBe(0);
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+const shipping = () =>
+  scripted((step) =>
+    kindOf(step) === "review"
+      ? { outcome: "approve", decisions: [] }
+      : { outcome: "pull-request", url: PULL_REQUEST, decisions: [] },
+  );
+
+const redeployPlaying = (play: {
+  readonly behind: boolean;
+  readonly busyFor: number;
+  readonly ends: { readonly succeeded: boolean; readonly message: string };
+  readonly landed: { readonly merged: boolean };
+}) => {
+  const seen = { starts: [] as Array<{ runId: string; merged: boolean }>, results: 0 };
+  const redeploy: Redeploy = {
+    behind: Effect.succeed(play.behind),
+    start: (runId) =>
+      Effect.sync(() =>
+        seen.starts.push({ runId, merged: play.landed.merged }) <= play.busyFor
+          ? { _tag: "busy" as const }
+          : { _tag: "started" as const },
+      ),
+    result: () =>
+      Effect.sync(() =>
+        ++seen.results === 1 ? null : { ...play.ends, logTail: "vp run build\nerror TS1005" },
+      ),
+  };
+  return { seen, redeploy };
+};
+
+it.effect("a merge that changes the factory's own code redeploys it once the machine is idle", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+    const task = yield* tasks.create(
+      { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+      PERSON,
+    );
+    const landed = { merged: false };
+    const { seen, redeploy } = redeployPlaying({
+      behind: true,
+      busyFor: 2,
+      ends: { succeeded: true, message: "Updated to abc1234 Ship it" },
+      landed,
+    });
+
+    yield* runFactory(
+      depsOver(tasks, settings, [], undefined, undefined, undefined, { redeploy }),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        const run = yield* taskRun;
+        yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+      }),
+      { agents: shipping(), forge: mergeableForge(task, landed) },
+    );
+
+    expect(seen.starts.map((start) => start.merged)).toEqual([true, true, true]);
+    expect(new Set(seen.starts.map((start) => start.runId)).size).toBe(3);
+    const { entries } = yield* tasks.timeline(task.id);
+    expect(entries.flatMap((entry) => (entry.type === "comment" ? [entry.body] : []))).toEqual([
+      "**Redeployed the factory:** Updated to abc1234 Ship it",
+    ]);
+    expect((yield* tasks.get(task.id)).state).toBe("done");
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect("a merge that leaves the factory's own code alone redeploys nothing", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+    const task = yield* tasks.create(
+      { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+      PERSON,
+    );
+    const landed = { merged: false };
+    const { seen, redeploy } = redeployPlaying({
+      behind: false,
+      busyFor: 0,
+      ends: { succeeded: true, message: "" },
+      landed,
+    });
+
+    yield* runFactory(
+      depsOver(tasks, settings, [], undefined, undefined, undefined, { redeploy }),
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* startedBy(yield* tickAt(0));
+        const run = yield* taskRun;
+        yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+      }),
+      { agents: shipping(), forge: mergeableForge(task, landed) },
+    );
+
+    expect(landed.merged).toBe(true);
+    expect(seen.starts).toEqual([]);
+    expect((yield* tasks.get(task.id)).state).toBe("done");
+  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect("a failed redeploy asks Leo with the end of its log", () =>
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+    const task = yield* tasks.create(
+      { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+      PERSON,
+    );
+    const landed = { merged: false };
+    const { redeploy } = redeployPlaying({
+      behind: true,
+      busyFor: 0,
+      ends: { succeeded: false, message: "Failed while building the server (exit 1)." },
+      landed,
+    });
+
+    yield* runFactory(
+      depsOver(tasks, settings, [], undefined, undefined, undefined, { redeploy }),
+      Effect.gen(function* () {
+        yield* startedBy(yield* tickAt(0));
+        yield* waitAsked((yield* taskRun).runId, 1);
+      }),
+      { agents: shipping(), forge: mergeableForge(task, landed) },
+    );
+
+    const { entries } = yield* tasks.timeline(task.id);
+    const asked = entries.findLast((entry) => entry.type === "state")!;
+    expect(asked).toMatchObject({ to: "needs-you" });
+    expect(asked.type === "state" ? asked.reason : "").toMatch(
+      /keeps running the previous build\. Failed while building the server \(exit 1\)\.[\s\S]*error TS1005/,
+    );
   }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 

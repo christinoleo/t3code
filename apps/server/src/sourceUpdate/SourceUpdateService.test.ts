@@ -23,6 +23,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceUpdateService from "./SourceUpdateService.ts";
+import * as SourceUpdateRun from "./sourceUpdateRun.ts";
 
 const CHECKOUT = "/src/t3code";
 const projectId = ProjectId.make("source-project");
@@ -153,7 +154,7 @@ const fetchCalls = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
 describe("SourceUpdateService", () => {
   it("reads the logged run and only its own outcome", () => {
     assert.deepEqual(
-      SourceUpdateService.parseSourceUpdateLog(
+      SourceUpdateRun.parseSourceUpdateLog(
         [
           "[source-update] started run-1",
           "Already up to date.",
@@ -171,13 +172,13 @@ describe("SourceUpdateService", () => {
         },
       },
     );
-    assert.deepEqual(SourceUpdateService.parseSourceUpdateLog("[source-update] started run-2\n"), {
+    assert.deepEqual(SourceUpdateRun.parseSourceUpdateLog("[source-update] started run-2\n"), {
       lastRunId: "run-2",
       lastResult: null,
     });
     // The format before run ids, still in the log of a server that just updated to this one.
     assert.deepEqual(
-      SourceUpdateService.parseSourceUpdateLog(
+      SourceUpdateRun.parseSourceUpdateLog(
         "[source-update] succeeded 2026-01-02T00:00:00Z Updated to abc1234 Add a thing\n",
       ),
       { lastRunId: null, lastResult: null },
@@ -189,7 +190,7 @@ describe("SourceUpdateService", () => {
     ["0::/user.slice/user-1000.slice/user@1000.service/app.slice/t3code-dev.service", false],
     ["0::/user.slice/user-1000.slice/session-2.scope", false],
   ])("finds the unit in %s: %s", (cgroup, inside) => {
-    assert.equal(SourceUpdateService.runsInSystemdUnit(cgroup, "t3code"), inside);
+    assert.equal(SourceUpdateRun.runsInSystemdUnit(cgroup, "t3code"), inside);
   });
 
   it.effect("is unavailable without a source checkout", () => {
