@@ -53,6 +53,8 @@ export interface AgentOptions<A, I> extends AgentLaunch {
    * thread. Only for a thread on this server, not one in a linked `environment`.
    */
   readonly issue?: IssueAddress;
+  /** A thread on this server the new thread starts as a subagent of; the `issue` is linked to it too. */
+  readonly subagentOf?: string;
   /** How long the agent has. Past it the thread is stopped and the step has failed. */
   readonly timeout?: Duration.Input;
   /**
@@ -87,6 +89,7 @@ const AGENT_OPTIONS = [
   "environment",
   "thread",
   "issue",
+  "subagentOf",
   "timeout",
   "quiet",
   "title",
@@ -100,6 +103,7 @@ const AGENT_OPTIONS = [
 const NEW_THREAD_OPTIONS = [
   "project",
   "environment",
+  "subagentOf",
   "model",
   "title",
   "workspace",
@@ -270,6 +274,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         environment: thread === undefined ? options.environment : thread.environment,
         thread: thread?.threadId,
         issue: options.issue,
+        subagentOf: thread === undefined ? options.subagentOf : undefined,
       })
       .pipe(
         Effect.provideContext(touches),

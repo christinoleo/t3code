@@ -24,6 +24,7 @@ import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
+import { useFiledFactoryWork } from "./factory/factorySources";
 import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
@@ -115,7 +116,12 @@ export function ThreadRouteView({
     unlistedThreadRef?.environmentId ?? null,
     unlistedThreadRef?.threadId ?? null,
   );
-  useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
+  // Factory workers are subagents with no task record on this thread, so idle ones load only here.
+  const filedFactoryWork = useFiledFactoryWork(serverThreadRef);
+  useOpenThreadFamily(
+    serverThreadRef,
+    bootstrapComplete && (unlistedThreadRef !== null || filedFactoryWork),
+  );
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
   const unlistedParentKey =

@@ -81,8 +81,8 @@ export const FactorySourceTask = Schema.Struct({
   title: Schema.String,
   state: TaskState,
   url: Schema.String,
-  /** The latest pull request its workers opened. */
-  pullRequest: Schema.optionalKey(Schema.String),
+  /** Its current run on the factory's machine, where its questions are answered. */
+  runId: Schema.optionalKey(Schema.String),
   /** Oldest first. */
   workers: Schema.Array(FactoryWorker),
 });

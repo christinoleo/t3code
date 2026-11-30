@@ -35,6 +35,10 @@ import {
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import { noteReference } from "./runReferences.ts";
+import {
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
@@ -84,15 +88,43 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+  const showOnParent = Effect.fn("WorkflowAgentThreads.showOnParent")(function* (
+    child: NonNullable<Effect.Success<ReturnType<typeof threads.getThreadShell>>>,
+  ) {
+    const parentId = child.lineage.parentThreadId;
+    if (child.lineage.relationshipToParent !== "subagent" || parentId === null) return;
+    const parent = yield* threads.getThreadShell(parentId);
+    if (parent === null) return;
+    const onParent = threadPullRequestsOf(parent);
+    for (const link of threadPullRequestsOf(child)) {
+      if (link.source === "stack" || link.source === "stack-dismissed") continue;
+      if (onParent.some((there) => threadPullRequestKeysEqual(there, link))) continue;
+      yield* threads.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make(
+          `workflow:parent-pr:${parentId}:${link.host}/${link.repository}#${link.number}`,
+        ),
+        threadId: parentId,
+        host: link.host,
+        repository: link.repository,
+        number: link.number,
+        url: link.url,
+        source: "agent",
+      });
+    }
+  });
   // What the agent opened or linked while it worked is part of what its step touched.
   const noteLinked = (threadId: ThreadId, sinceMillis: number | undefined) =>
     threads.getThreadShell(threadId).pipe(
       Effect.flatMap((shell) =>
         shell === null
           ? Effect.void
-          : Effect.forEach(linkedPullRequestReferences(shell, sinceMillis), noteReference, {
-              discard: true,
-            }),
+          : Effect.andThen(
+              Effect.forEach(linkedPullRequestReferences(shell, sinceMillis), noteReference, {
+                discard: true,
+              }),
+              showOnParent(shell),
+            ),
       ),
       Effect.ignore,
     );
@@ -144,7 +176,14 @@ const make = Effect.gen(function* () {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
-      if (environment !== undefined) return yield* linked.start(input, environment, id, here);
+      if (environment !== undefined) {
+        if (input.subagentOf !== undefined) {
+          return yield* new WorkflowAgentError({
+            reason: "A subagent runs on its parent's machine, not in a linked environment.",
+          });
+        }
+        return yield* linked.start(input, environment, id, here);
+      }
       const commandId = CommandId.make(id);
       const messageId = MessageId.make(id);
       const outputSchema =
@@ -225,6 +264,9 @@ const make = Effect.gen(function* () {
             ...input.origin,
             ...(input.launch?.readOnly ? { readOnly: true } : {}),
           },
+          ...(input.subagentOf === undefined
+            ? {}
+            : { subagentOf: ThreadId.make(input.subagentOf) }),
         })
         .pipe(Effect.mapError(failed("Could not start the thread")));
       const run = launched.projection.runs.find(
@@ -236,6 +278,7 @@ const make = Effect.gen(function* () {
         });
       }
       yield* showIssue(input.issue, launched.threadId);
+      if (input.subagentOf !== undefined) yield* showIssue(input.issue, input.subagentOf);
       return { threadId: launched.threadId, turnId: run.id };
     }),
     result: Effect.fn("WorkflowAgentThreads.result")(function* (turn, options) {

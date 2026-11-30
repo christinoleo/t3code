@@ -6,9 +6,11 @@ import {
   type FactorySourceThread,
   factoryThreadState,
   type FactoryThreadState,
+  type ScopedThreadRef,
   type ThreadId,
   unfiledFactoryWorkers,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";
@@ -16,22 +18,54 @@ import { useConnectedEnvironmentIds } from "../../state/environments";
 
 const NONE: FactorySources = [];
 
-const connectedSources = Atom.family((environmentIdsKey: string) => {
+const connectedFactories = Atom.family((environmentIdsKey: string) => {
   const environmentIds = JSON.parse(environmentIdsKey) as EnvironmentId[];
-  return Atom.make((get): FactorySources =>
+  return Atom.make((get) =>
     environmentIds
       .filter(
         (environmentId) =>
           get(serverEnvironment.settingsValueAtom(environmentId))?.workflowsEnabled === true,
       )
-      .flatMap((environmentId) =>
-        AsyncResult.getOrElse(
+      .map((environmentId) => ({
+        environmentId,
+        sources: AsyncResult.getOrElse(
           get(serverEnvironment.factorySources({ environmentId, input: {} })),
           () => NONE,
         ),
-      ),
-  ).pipe(Atom.withLabel(`factory:connected-sources:${environmentIdsKey}`));
+      })),
+  ).pipe(Atom.withLabel(`factory:connected-factories:${environmentIdsKey}`));
 });
+
+const connectedSources = Atom.family((environmentIdsKey: string) =>
+  Atom.make((get): FactorySources =>
+    get(connectedFactories(environmentIdsKey)).flatMap((factory) => factory.sources),
+  ).pipe(Atom.withLabel(`factory:connected-sources:${environmentIdsKey}`)),
+);
+
+export interface FactoryQuestion {
+  readonly environmentId: EnvironmentId;
+  readonly runId: string;
+}
+
+const questionsAcross = Atom.family((environmentIdsKey: string) =>
+  Atom.make((get) => {
+    const byThread = new Map<string, FactoryQuestion>();
+    const byTask = new Map<string, FactoryQuestion>();
+    for (const { environmentId, sources } of get(connectedFactories(environmentIdsKey))) {
+      for (const source of sources) {
+        for (const task of source.tasks) {
+          if (task.state !== "needs-you" || task.runId === undefined) continue;
+          const question = { environmentId, runId: task.runId };
+          byTask.set(task.url, question);
+          if (source.threadId === null) continue;
+          const key = scopedThreadKey(scopeThreadRef(source.environmentId, source.threadId));
+          if (!byThread.has(key)) byThread.set(key, question);
+        }
+      }
+    }
+    return { byThread, byTask };
+  }).pipe(Atom.withLabel(`factory:questions:${environmentIdsKey}`)),
+);
 
 /** Every connected factory's sources: a thread may file into a factory on another machine. */
 const sourcesAcross = Atom.family((environmentIdsKey: string) =>
@@ -87,14 +121,18 @@ const unfiledWorkerStatesAcross = Atom.family((environmentIdsKey: string) =>
 
 const useEnvironmentIdsKey = () => JSON.stringify(useConnectedEnvironmentIds());
 
-function useSourcesAcross() {
-  return sourcesAcross(useEnvironmentIdsKey());
+export function useFactoryThreadQuestion(environmentId: EnvironmentId, threadId: ThreadId) {
+  const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+  return useAtomValue(
+    questionsAcross(useEnvironmentIdsKey()),
+    (questions) => questions.byThread.get(key) ?? null,
+  );
 }
 
-export function useFactorySourceThread(environmentId: EnvironmentId, threadId: ThreadId) {
+export function useFactoryTaskQuestion(url: string) {
   return useAtomValue(
-    useSourcesAcross(),
-    (sources) => sources.get(scopedThreadKey(scopeThreadRef(environmentId, threadId))) ?? null,
+    questionsAcross(useEnvironmentIdsKey()),
+    (questions) => questions.byTask.get(url) ?? null,
   );
 }
 
@@ -111,6 +149,13 @@ export function useFactoryThreadState(environmentId: EnvironmentId, threadId: Th
   return filed ?? unfiled;
 }
 
+export function useFiledFactoryWork(threadRef: ScopedThreadRef | null) {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  return useAtomValue(threadKeysAcross(useEnvironmentIdsKey()), (keys) =>
+    key === null ? false : keys.has(key),
+  );
+}
+
 export function useFactoryThreadKeys(): ReadonlySet<string> {
   return useAtomValue(threadKeysAcross(useEnvironmentIdsKey()));
 }
@@ -121,4 +166,13 @@ export function useFactoryNeedsYouThreadKeys(): ReadonlySet<string> {
 
 export function useUnfiledFactoryWorkerStates(): ReadonlyMap<string, FactoryThreadState> {
   return useAtomValue(unfiledWorkerStatesAcross(useEnvironmentIdsKey()));
+}
+
+export function useOpenFactoryQuestion() {
+  const navigate = useNavigate();
+  return (question: FactoryQuestion) =>
+    void navigate({
+      to: "/workflows",
+      search: { env: question.environmentId, run: question.runId },
+    });
 }

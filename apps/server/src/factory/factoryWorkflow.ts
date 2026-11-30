@@ -109,6 +109,7 @@ const Brief = Schema.Struct({
   integration: Schema.Boolean,
   /** The branches of the open integration epics above it, outermost first. */
   epics: Schema.Array(Schema.String),
+  parentThread: Schema.optional(Schema.String),
 });
 type Brief = typeof Brief.Type;
 
@@ -264,10 +265,13 @@ const taskWorkflow = (deps: FactoryDeps) =>
         Effect.gen(function* () {
           const found = yield* deps.tasks.get(id);
           const epics: Array<string> = [];
+          let filer = found.author;
+          let inEpics = true;
           for (let above = found.parent; above !== null;) {
             const parent = yield* deps.tasks.get(above);
-            if (!isOpen(parent.state) || !parent.labels.includes(TASK_LABEL.integration)) break;
-            epics.unshift(epicBranch(displayKey(parent)));
+            if (parent.author.kind === "agent") filer = parent.author;
+            inEpics &&= isOpen(parent.state) && parent.labels.includes(TASK_LABEL.integration);
+            if (inEpics) epics.unshift(epicBranch(displayKey(parent)));
             above = parent.parent;
           }
           return {
@@ -280,6 +284,9 @@ const taskWorkflow = (deps: FactoryDeps) =>
             url: found.url,
             integration: found.labels.includes(TASK_LABEL.integration),
             epics,
+            ...(filer.kind === "agent" && filer.environmentId === undefined
+              ? { parentThread: filer.threadId }
+              : {}),
           };
         }),
       );
@@ -435,7 +442,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
       const place = Effect.fnUntraced(function* (
         provider: string | null,
         exclude: ReadonlyArray<string>,
-        hereOnly: boolean,
       ) {
         // A provider reads as not ready until its first check after a restart, here or on a
         // peer, so `none` gets a second look a minute later before it asks.
@@ -467,9 +473,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
                   const now = yield* Clock.currentTimeMillis;
                   if (Option.isNone(machines)) return { _tag: "full" } as const;
                   const chosen = choosePlacement(
-                    hereOnly
-                      ? machines.value.filter((machine) => machine.environment === undefined)
-                      : machines.value,
+                    machines.value.filter((machine) => machine.environment === undefined),
                     { project: task.scope, provider, exclude },
                     now,
                   );
@@ -506,12 +510,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
               ? "reviewing"
               : "building",
           );
-          // These skills write to the task store, which issue tools reach only on its own server.
-          const placed = yield* place(
-            provider(),
-            exclude,
-            kind === "research" || kind === "session" || kind === "triage",
-          );
+          const placed = yield* place(provider(), exclude);
           if (placed._tag === "none") {
             facts = { ...given, ...(yield* needsYou(placed.why, pullRequest)) };
             continue;
@@ -528,7 +527,10 @@ const taskWorkflow = (deps: FactoryDeps) =>
               version: deps.version,
             }),
           );
-          const tried = yield* agent.try(name, launch(facts, at));
+          const tried = yield* agent.try(name, {
+            ...launch(facts, at),
+            title: `${task.key} · ${kind.replace("-", " ")} ${nth}`,
+          });
           if (tried.thread !== undefined) threads.push(tried.thread);
           let detail: string;
           let infra = false;
@@ -636,10 +638,11 @@ const taskWorkflow = (deps: FactoryDeps) =>
           }
         }
       });
-      const where = (at: Placement) =>
-        at.environment === undefined
-          ? { project: at.project, issue: { project: task.scope, url: task.url } }
-          : { project: at.project, environment: at.environment };
+      const where = (at: Placement) => ({
+        project: at.project,
+        issue: { project: task.scope, url: task.url },
+        ...(task.parentThread === undefined ? {} : { subagentOf: task.parentThread }),
+      });
       const work = (kind: "build" | "fix", given: Facts, pullRequest?: string) =>
         Effect.map(
           phase(
@@ -654,7 +657,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
                 ...(pullRequest === undefined ? {} : { "Pull request": pullRequest }),
                 ...facts,
               }),
-              title: `${kind === "build" ? "Build" : "Fix"} ${task.key}: ${task.title}`,
               returns: WorkerReport,
               ...model(),
               ...where(at),
@@ -696,7 +698,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
                   "Pull request": pullRequest,
                   ...facts,
                 }),
-                title: `Review ${task.key}: ${task.title}`,
                 returns: ReviewReport,
                 ...modelOf(reviewModel()),
                 ...where(at),
@@ -924,7 +925,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
             builder,
             (given, at) => ({
               brief: briefFor("verify", task, settings, { "Merged into": base, ...given }),
-              title: `Verify ${task.key}: ${task.title}`,
               returns: VerifyReport,
               ...model(),
               ...where(at),
@@ -1040,7 +1040,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
               "Base branch": base,
               ...facts,
             }),
-            title: `${task.kind === "research" ? "Research" : "Open"} ${task.key}: ${task.title}`,
             returns: TicketReport,
             ...model(),
             ...where(at),
@@ -1072,7 +1071,6 @@ const taskWorkflow = (deps: FactoryDeps) =>
               Source: untrusted ? "untrusted, so triage it read-only" : "trusted",
               ...facts,
             }),
-            title: `Triage ${task.key}: ${task.title}`,
             returns: TriageReport,
             ...model(),
             ...where(at),

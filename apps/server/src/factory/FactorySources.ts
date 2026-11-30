@@ -36,24 +36,21 @@ const make = Effect.gen(function* () {
     const keys = groups.flatMap((group) =>
       group.tasks.map((task) => taskRunKey({ task: task.id, generation: task.generation })),
     );
-    const steps =
+    const rows =
       keys.length === 0
         ? []
         : yield* sql<{
             readonly idempotency_key: string;
-            readonly name: string;
-            readonly status: string;
-            readonly thread_id: string;
+            readonly run_id: string;
+            readonly name: string | null;
+            readonly status: string | null;
+            readonly thread_id: string | null;
             readonly environment_id: string | null;
-            readonly pull_request: string | null;
           }>`
-            SELECT r.idempotency_key, s.name, s.status, s.thread_id, s.environment_id,
-              CASE WHEN json_valid(s.result_json)
-                AND json_extract(s.result_json, '$.outcome') = 'pull-request'
-              THEN json_extract(s.result_json, '$.url') END AS pull_request
-            FROM workflow_runs r JOIN workflow_steps s ON s.run_id = r.run_id
-            WHERE r.workflow = ${TASK_WORKFLOW} AND r.idempotency_key IN ${sql.in(keys)}
+            SELECT r.idempotency_key, r.run_id, s.name, s.status, s.thread_id, s.environment_id
+            FROM workflow_runs r LEFT JOIN workflow_steps s ON s.run_id = r.run_id
               AND s.kind = 'agent' AND s.thread_id IS NOT NULL
+            WHERE r.workflow = ${TASK_WORKFLOW} AND r.idempotency_key IN ${sql.in(keys)}
             ORDER BY s.started_at, s.name
           `.pipe(Effect.mapError((cause) => new TaskStoreError({ operation: "sources", cause })));
     return groups.map((group) => ({
@@ -62,21 +59,26 @@ const make = Effect.gen(function* () {
         group.environmentId === undefined ? here : EnvironmentId.make(group.environmentId),
       tasks: group.tasks.map((task) => {
         const key = taskRunKey({ task: task.id, generation: task.generation });
-        const run = steps.filter((step) => step.idempotency_key === key);
-        const pullRequest = run.findLast((step) => step.pull_request !== null)?.pull_request;
+        const run = rows.filter((row) => row.idempotency_key === key);
         return {
           key: displayKey(task),
           title: task.title,
           state: task.state,
           url: task.url,
-          ...(pullRequest == null ? {} : { pullRequest }),
-          workers: run.map((step) => ({
-            threadId: ThreadId.make(step.thread_id),
-            environmentId:
-              step.environment_id === null ? here : EnvironmentId.make(step.environment_id),
-            step: step.name,
-            running: step.status === "running",
-          })),
+          ...(run[0] === undefined ? {} : { runId: run[0].run_id }),
+          workers: run.flatMap((step) =>
+            step.thread_id === null || step.name === null
+              ? []
+              : [
+                  {
+                    threadId: ThreadId.make(step.thread_id),
+                    environmentId:
+                      step.environment_id === null ? here : EnvironmentId.make(step.environment_id),
+                    step: step.name,
+                    running: step.status === "running",
+                  },
+                ],
+          ),
         };
       }),
     }));

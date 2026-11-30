@@ -9,6 +9,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useServerConfigs } from "~/state/entities";
 import { useLinkedIssueDetail } from "~/state/issues";
 
+import { useFactoryTaskQuestion, useOpenFactoryQuestion } from "../factory/factorySources";
 import {
   IssueGlyph,
   issueStatePresentation,
@@ -39,6 +40,8 @@ function LinkedIssueRow({
   const gt = useGT();
   const configs = useServerConfigs();
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
+  const question = useFactoryTaskQuestion(link.url);
+  const openQuestion = useOpenFactoryQuestion();
   const trackerPresentation = issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
@@ -127,6 +130,16 @@ function LinkedIssueRow({
         </span>
         {trackerIcon}
         {comments}
+        {question === null ? null : (
+          <button
+            type="button"
+            aria-label={gt("Open the question")}
+            onClick={() => openQuestion(question)}
+            className="ms-auto shrink-0 cursor-pointer rounded-sm bg-warning-surface px-1 text-2xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {gt("Needs you", { $context: "factory task state" })}
+          </button>
+        )}
       </div>
     </div>
   ) : (

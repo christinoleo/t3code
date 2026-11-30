@@ -577,6 +577,37 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("starts a thread as a subagent of another, or on its own when that one is gone", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const parent = yield* launches.launch(
+      launchInput({ command: "command:parent", thread: "thread:parent" }),
+    );
+    const child = yield* launches.launch({
+      ...launchInput({ command: "command:child", thread: "thread:child" }),
+      subagentOf: parent.threadId,
+    });
+    const orphan = yield* launches.launch({
+      ...launchInput({ command: "command:orphan", thread: "thread:orphan" }),
+      subagentOf: ThreadId.make("thread:never-made"),
+    });
+    const lineageOf = (threadId: ThreadId) =>
+      Effect.map(threads.getThreadShell(threadId), (shell) => shell?.lineage);
+    assert.deepEqual(yield* lineageOf(child.threadId), {
+      parentThreadId: parent.threadId,
+      relationshipToParent: "subagent",
+      rootThreadId: parent.threadId,
+    });
+    assert.deepEqual(yield* lineageOf(orphan.threadId), {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: orphan.threadId,
+    });
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(

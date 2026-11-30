@@ -2084,42 +2084,9 @@ const placementTask = Effect.gen(function* () {
   return { tasks, settings, task };
 });
 
-it.effect("a worker goes to the least busy machine with the project and a ready provider", () =>
+it.effect("a worker runs on the factory's machine, however idle a peer with the project is", () =>
   Effect.gen(function* () {
     const { tasks, settings } = yield* placementTask;
-    const started: Array<Started> = [];
-    const agents = scripted(() => GAVE_UP, started);
-    const machines = reported(() => [
-      [undefined, report(0.9, ["alpha"])],
-      ["env-bare", report(0, ["other-there"])],
-      ["env-logged-out", report(0, ["alpha-there"], [{ instanceId: "codex", ready: false }])],
-      ["env-worker", report(0.5, ["alpha-there"])],
-    ]);
-
-    yield* runFactory(
-      depsOver(tasks, settings, [], undefined, undefined, undefined, { machines }),
-      Effect.gen(function* () {
-        yield* startedBy(yield* tickAt(0));
-        yield* waitAsked((yield* taskRun).runId, 1);
-      }),
-      { agents },
-    );
-
-    expect(started.map((input) => [input.environment, input.project])).toEqual([
-      ["env-worker", "alpha-there"],
-      ["env-worker", "alpha-there"],
-    ]);
-  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
-);
-
-it.effect("a research ticket stays on the task store's own server, however idle a peer is", () =>
-  Effect.gen(function* () {
-    const tasks = yield* FactoryTasks.FactoryTasks;
-    const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
-    yield* tasks.create(
-      { scope: ProjectId.make("alpha"), kind: "research", title: "Look it up", body: "" },
-      PERSON,
-    );
     const started: Array<Started> = [];
     const machines = reported(() => [
       [undefined, report(0.9, ["alpha"])],
@@ -2142,96 +2109,49 @@ it.effect("a research ticket stays on the task store's own server, however idle 
   }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 
-it.effect("a burst of workers spreads across machines as each start shows in the load", () =>
-  Effect.gen(function* () {
-    const { tasks, settings } = yield* placementTask;
-    yield* tasks.create({ scope: ProjectId.make("alpha"), title: "And this", body: "" }, PERSON);
-    const started: Array<Started> = [];
-    const both = yield* Deferred.make<void>();
-    const agents = WorkflowAgents.of({
-      start: (input) =>
-        Effect.gen(function* () {
-          started.push(input);
-          if (started.length === 2) yield* Deferred.succeed(both, undefined);
-          return { threadId: `thread-${started.length}`, turnId: input.key };
-        }),
-      result: () => Effect.never,
-      interrupt: () => Effect.succeed("ended" as const),
-    });
-    const busy = (environment: string | undefined) =>
-      0.1 + 0.4 * started.filter((input) => input.environment === environment).length;
-    const machines = reported(() => [
-      [undefined, report(busy(undefined), ["alpha"])],
-      ["env-worker", report(busy("env-worker"), ["alpha-there"])],
-    ]);
-
-    yield* runFactory(
-      depsOver(tasks, settings, [], undefined, undefined, undefined, { machines }),
-      Effect.gen(function* () {
-        yield* startedBy(yield* tickAt(0));
-        yield* Deferred.await(both);
-      }),
-      { agents },
-    );
-
-    expect(new Set(started.map((input) => input.environment))).toEqual(
-      new Set([undefined, "env-worker"]),
-    );
-  }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
-);
-
 it.effect(
-  "a worker whose machine is lost is retried elsewhere for free, and stopped there once it answers",
+  "a worker is a subagent of the thread here that filed its epic, named by task and phase",
   () =>
     Effect.gen(function* () {
-      const { tasks, settings, task } = yield* placementTask;
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const epic = yield* tasks.create(
+        { scope: ProjectId.make("alpha"), title: "Epic", body: "" },
+        { kind: "agent", threadId: "thread-lead" },
+      );
+      yield* tasks.create(
+        { scope: ProjectId.make("alpha"), title: "Part", body: "", parent: epic.id },
+        { kind: "agent", threadId: "thread-worker" },
+      );
+      yield* tasks.create(
+        { scope: ProjectId.make("alpha"), title: "From afar", body: "" },
+        { kind: "agent", threadId: "thread-there", environmentId: "env-omarchy" },
+      );
       const started: Array<Started> = [];
-      const retried = yield* Deferred.make<void>();
-      const agents = WorkflowAgents.of({
-        start: (input) =>
-          Effect.gen(function* () {
-            started.push(input);
-            if (input.environment === undefined) yield* Deferred.succeed(retried, undefined);
-            return {
-              threadId: `thread-${started.length}`,
-              turnId: input.key,
-              ...(input.environment === undefined ? {} : { environment: input.environment }),
-            };
-          }),
-        result: (turn) =>
-          started.find((input) => input.key === turn.turnId)!.environment === undefined
-            ? Effect.never
-            : Effect.succeed({ ending: "failed" as const, detail: "connection lost", reply: "" }),
-        interrupt: (thread) =>
-          thread.environment === undefined
-            ? Effect.succeed("stopped" as const)
-            : Effect.fail(new WorkflowAgentError({ reason: "unreachable" })),
-      });
-      const machines = reported(() => [
-        [undefined, report(0.5, ["alpha"])],
-        ["env-worker", report(0.1, ["alpha-there"])],
-      ]);
-      const stops: Array<AgentThread> = [];
-      const stopOrphan = (thread: AgentThread) => Effect.sync(() => stops.push(thread) > 1);
 
       yield* runFactory(
-        depsOver(tasks, settings, [], undefined, undefined, undefined, { machines, stopOrphan }),
+        depsOver(tasks, settings),
         Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
           yield* startedBy(yield* tickAt(0));
-          yield* Deferred.await(retried);
-          for (const minute of [1, 2, 3]) yield* startedBy(yield* tickAt(minute));
+          const runs = (yield* workflows.list()).filter((run) => run.workflow === "factory-task");
+          for (const run of runs) {
+            yield* workflows.waitFor(run.runId, () =>
+              started.some((input) => input.key.startsWith(`${run.runId}/`)),
+            );
+          }
         }),
-        { agents },
+        { agents: scripted(() => "never", started) },
       );
 
-      expect(started.map((input) => input.environment)).toEqual(["env-worker", undefined]);
-      const { entries } = yield* tasks.timeline(task.id);
-      expect(entries.flatMap((entry) => (entry.type === "attempt" ? [entry.failure] : []))).toEqual(
-        ["infra"],
-      );
-      expect(stops).toEqual([
-        { threadId: "thread-1", environment: "env-worker" },
-        { threadId: "thread-1", environment: "env-worker" },
+      expect(
+        started
+          .filter((input) => input.title !== "T3-1 · build 1")
+          .map((input) => [input.title, input.subagentOf])
+          .toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+      ).toEqual([
+        ["T3-2 · build 1", "thread-lead"],
+        ["T3-3 · build 1", undefined],
       ]);
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
