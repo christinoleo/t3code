@@ -57,6 +57,20 @@ const layer = FactoryTasks.layer.pipe(
 const target = (scope: string, key: string) => ({ cwd: "/work", host: "t3", scope, key });
 const FACTORY = { kind: "factory", runId: "run-1" } as const;
 
+const asThread = (threadId: string) =>
+  Effect.provideService(McpInvocationContext.McpInvocationContext, {
+    environmentId: ENVIRONMENT,
+    capabilities: new Set(["issues"] as const),
+    issuedAt: 0,
+    requestNamespace: "test",
+    thread: {
+      threadId: ThreadId.make(threadId),
+      providerSessionId: "session-1",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
+  });
+
 const tracker = Effect.flatMap(TaskTracker.make, (api) =>
   Effect.map(FactoryTasks.FactoryTasks, (tasks) => ({ api, tasks })),
 );
@@ -366,20 +380,7 @@ describe("TaskTracker", () => {
             assignees: [],
           });
         yield* file("Mine");
-        const byAgent = yield* file("Filed by my agent").pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, {
-            environmentId: ENVIRONMENT,
-            capabilities: new Set(["issues"] as const),
-            issuedAt: 0,
-            requestNamespace: "test",
-            thread: {
-              threadId: ThreadId.make("thread-lead"),
-              providerSessionId: "session-1",
-              providerInstanceId: ProviderInstanceId.make("codex"),
-            },
-            client: undefined,
-          }),
-        );
+        const byAgent = yield* file("Filed by my agent").pipe(asThread("thread-lead"));
         yield* file("Filed over a peer link").pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, {
             environmentId: ENVIRONMENT,
@@ -435,6 +436,42 @@ describe("TaskTracker", () => {
         ]);
         expect(last.nextCursor).toBeNull();
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("a thread's comment and move are its own, and only the panel's are the person's", () =>
+    Effect.gen(function* () {
+      const { api, tasks } = yield* tracker;
+      yield* api.create!({
+        cwd: "/work",
+        host: "t3",
+        scope: "alpha",
+        title: "Session",
+        body: "",
+        labels: [],
+        assignees: [],
+      });
+      const issue = target("alpha", "1");
+      const writes = (state: string) =>
+        Effect.all([
+          api.comment!({ ...issue, body: "A note" }),
+          api.setState!({ ...issue, state }),
+        ]);
+      yield* writes("Dropped").pipe(asThread("thread-session"));
+      yield* writes("Ready");
+      const { entries } = yield* tasks.timeline(FactoryTasks.TaskId.make(1));
+      const agent = { kind: "agent", threadId: "thread-session" };
+      const person = { kind: "person", name: "you" };
+      expect(
+        entries.flatMap((entry) =>
+          entry.type === "comment" || entry.type === "state" ? [[entry.type, entry.by]] : [],
+        ),
+      ).toEqual([
+        ["comment", agent],
+        ["state", agent],
+        ["comment", person],
+        ["state", person],
+      ]);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("a person's drop that races the factory's next move is never overwritten", () =>

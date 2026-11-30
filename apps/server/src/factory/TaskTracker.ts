@@ -66,15 +66,10 @@ const CAPABILITIES: IssueCapabilities = {
   relations: true,
 };
 
-/** Who writes through the tracker: a person in the panel, or an agent on their behalf. */
 const VIEWER = "you";
 const BY_VIEWER: Actor = { kind: "person", name: VIEWER };
 
-/**
- * A thread filing through T3's MCP tools is the task's source, which its work groups under,
- * including a linked machine's thread calling over its peer link.
- */
-const filer = Effect.map(
+const writer = Effect.map(
   Effect.serviceOption(McpInvocationContext.McpInvocationContext),
   (scope): Actor => {
     const { thread, client } = Option.getOrUndefined(scope) ?? {};
@@ -356,7 +351,7 @@ export const make = Effect.gen(function* () {
             parent: parent ?? undefined,
             blockedBy,
           },
-          yield* filer,
+          yield* writer,
         )
         .pipe(failed("create"));
       const summary = toSummary(task);
@@ -365,7 +360,7 @@ export const make = Effect.gen(function* () {
 
     comment: Effect.fn("TaskTracker.comment")(function* (input) {
       const task = yield* requireTask("comment", input);
-      yield* tasks.comment(task.id, input.body, BY_VIEWER).pipe(failed("comment"));
+      yield* tasks.comment(task.id, input.body, yield* writer).pipe(failed("comment"));
     }),
 
     update: Effect.fn("TaskTracker.update")(function* (input) {
@@ -375,7 +370,7 @@ export const make = Effect.gen(function* () {
         .update(
           task.id,
           { title: input.title, body: input.body, labels: input.labels, ...relations },
-          BY_VIEWER,
+          yield* writer,
         )
         .pipe(failed("update"));
     }),
@@ -391,7 +386,7 @@ export const make = Effect.gen(function* () {
           detail: `A task has no "${input.state}" state.`,
         });
       }
-      yield* tasks.transition(task.id, state, BY_VIEWER).pipe(failed("setState"));
+      yield* tasks.transition(task.id, state, yield* writer).pipe(failed("setState"));
     }),
   };
   return api;

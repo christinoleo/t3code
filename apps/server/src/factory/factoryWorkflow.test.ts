@@ -830,7 +830,9 @@ it.effect(
       expect(promptOf(started, "fix/1")).toContain(`Fix: The checks on ${PULL_REQUEST} fail.`);
       expect(promptOf(started, "fix/2")).toContain("Fix: Rename it.");
       expect(promptOf(started, "fix/3")).toContain("Fix: Rename it.");
-      expect(promptOf(started, "fix/3")).toContain("Leo's answer: Call it run.");
+      for (const later of ["fix/3", "review/2", "review/3"]) {
+        expect(promptOf(started, later)).toContain("Leo's answer: Call it run.");
+      }
       expect(promptOf(started, "review/3")).toContain("Main changed: ");
       const { entries } = yield* tasks.timeline(task.id);
       expect(statesOf(entries)).toEqual([
@@ -1269,7 +1271,7 @@ it.effect("a research ticket runs unattended and ends Done with its resolution",
 );
 
 it.effect(
-  "a grilling ticket primes a thread, asks Leo there, and closes when the thread records its resolution",
+  "a grilling ticket primes a thread, asks Leo there, and closes on his resolution, not its agent's comment",
   () =>
     Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;
@@ -1296,8 +1298,15 @@ it.effect(
           expect(question?.thread?.threadId).toBe("thread-session/1");
           expect(question?.request).toMatchObject({ choices: ["resolved", "drop"] });
 
-          yield* tasks.comment(task.id, "SQLite, since it must survive restarts.", PERSON);
+          yield* tasks.comment(task.id, "Gap report", {
+            kind: "agent",
+            threadId: "thread-session/1",
+          });
           yield* startedBy(yield* tickAt(1));
+          expect((yield* tasks.get(task.id)).state).toBe("needs-you");
+
+          yield* tasks.comment(task.id, "SQLite, since it must survive restarts.", PERSON);
+          yield* startedBy(yield* tickAt(2));
           yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
         }),
         { agents },
@@ -1305,7 +1314,7 @@ it.effect(
 
       const { entries } = yield* tasks.timeline(task.id);
       expect(statesOf(entries)).toEqual(["ready>building", "building>needs-you", "needs-you>done"]);
-      expect(entries.filter((entry) => entry.type === "comment")).toHaveLength(1);
+      expect(entries.filter((entry) => entry.type === "comment")).toHaveLength(2);
       expect(settled.map((thread) => thread.threadId)).toEqual(["thread-session/1"]);
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
