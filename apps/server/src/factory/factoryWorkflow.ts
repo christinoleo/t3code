@@ -773,9 +773,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
             ),
           ))
         ) {
-          yield* needsYou(
-            `None of ${task.key}'s children is done, so it has nothing to merge.`,
-          );
+          yield* needsYou(`None of ${task.key}'s children is done, so it has nothing to merge.`);
         }
 
         while (true) {
