@@ -11,6 +11,22 @@ description: |
 Systematically verify that implemented changes work correctly AND haven't broken related
 functionality. Use a browser to test everything visually.
 
+## Run by the factory
+
+When your brief says the task is run by the factory, it names a T3 task (`T3-<n>` and its link) that already merged, and a `Merged into` branch. Your worktree starts at that branch, fresh from origin. Change this skill as follows:
+
+- **Checklist:** the task's **Done means** list, each item as written. Add no related areas, and skip Phase 2: there is no user to approve it. With no Done means section, take the checks from what the task says the user sees when it's done.
+- **Drive:** the merged branch in a real client, through the repo's verification skill (`test-t3-app` for web and desktop, `test-t3-mobile` for mobile, whichever the check names). Follow each check in the flow it describes. Seeded data is setup, not proof.
+- **Fix nothing.** A failing check becomes a fix task the factory files from your report.
+- **Log a pattern:** when a check fails for a reason a review could have caught, comment on the repo's `maestro: mistake log` issue as `maestro-reviewer`'s Log what you caught says, with `T3-<n>` in place of `#<n>`.
+- **Report** once through `t3_submit_output`. Its `outcome` is one of:
+  - `passed`, with `seen`: what you saw for each check;
+  - `failed`, with the first failing `check`, as written in Done means, and `seen`: what you did and what you saw instead;
+  - `needs-you`, with the `question` only Leo can answer, such as a check that needs his account;
+  - `gave-up`, with `why` and what to `tryNext`, when the client would not run.
+
+  Every report carries `decisions`, as `{ what, why, alternative }`.
+
 ## Which browser
 
 This order holds for every skill that checks a page, and it outranks a general "browser first" rule:

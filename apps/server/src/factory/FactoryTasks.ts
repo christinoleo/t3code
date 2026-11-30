@@ -78,6 +78,7 @@ export const TaskEntry = Schema.Union([
       "research",
       "session",
       "triage",
+      "verify",
     ]),
     thread: Schema.NullOr(
       Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),

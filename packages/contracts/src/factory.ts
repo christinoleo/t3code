@@ -62,6 +62,8 @@ export const TASK_LABEL = {
   untrusted: "untrusted",
   /** Filed by an epic's retro. */
   selfImprovement: "self-improvement",
+  /** Set when filed: once merged, an agent checks its Done means in a real client, as for an epic. */
+  ui: "ui",
 } as const;
 
 /** An agent thread of a task's current run, on the machine it runs on. */
