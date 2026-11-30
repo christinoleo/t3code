@@ -33,7 +33,9 @@ export function startWorkflowQuestionNotifications(
   const isOpenOnScreen = (question: KnownWorkflowQuestion) => {
     const { pathname, search } = router.state.location;
     const at = search as { env?: string; run?: string };
-    return pathname === "/workflows" && at.env === question.environmentId && at.run === question.runId;
+    return (
+      pathname === "/workflows" && at.env === question.environmentId && at.run === question.runId
+    );
   };
   const open = (question: KnownWorkflowQuestion) =>
     void router.navigate({
@@ -141,7 +143,7 @@ export function startWorkflowQuestionNotifications(
     unsubscribeQuestions();
     unsubscribeSettings();
     unsubscribeRoute();
-    for (const key of [...shown.keys()]) close(key);
+    for (const key of Array.from(shown.keys())) close(key);
     setWorkflowQuestionBadge(0);
   };
 }

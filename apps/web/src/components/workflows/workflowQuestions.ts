@@ -4,7 +4,10 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentSummaries } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { type EnvironmentWorkflowQuestions, workflowQuestionCount } from "./workflowQuestions.logic";
+import {
+  type EnvironmentWorkflowQuestions,
+  workflowQuestionCount,
+} from "./workflowQuestions.logic";
 
 export const workflowQuestionsAtom = Atom.make((get): ReadonlyArray<EnvironmentWorkflowQuestions> =>
   get(environmentSummaries.connectedEnvironmentIdsAtom)
