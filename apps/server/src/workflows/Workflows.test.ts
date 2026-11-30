@@ -628,6 +628,7 @@ const fakeAgents = () => {
   }> = [];
   let threads = 0;
   let refusals = 0;
+  let personWait = { open: false, waitedMs: 0 };
   const unreadable = new Set<string>();
   const unanswered = new Set<string>();
   const unstartable = new Set<string>();
@@ -676,6 +677,7 @@ const fakeAgents = () => {
         }
         return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
       },
+      personWait: () => Effect.sync(() => personWait),
       // Counted per try, so a retry of the same stop uses up a refusal too.
       interrupt: (thread) =>
         Effect.gen(function* () {
@@ -703,6 +705,10 @@ const fakeAgents = () => {
     /** The turn of `runId` with this key cannot be started. */
     unstartable: (runId: string, key: string) => {
       unstartable.add(`${runId}/${key}`);
+    },
+    /** What every thread has waited on a person so far, and whether a question is open. */
+    waitOnPerson: (wait: { readonly open: boolean; readonly waitedMs: number }) => {
+      personWait = wait;
     },
     /** Turns down the next `count` stops. */
     refuseStops: (count: number) => {
@@ -3559,6 +3565,31 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an agent's time stops while a person has its question, and resumes once answered", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        agents.waitOnPerson({ open: true, waitedMs: 0 });
+        const asked = yield* workflows.start(
+          "fallback",
+          { project: "p1", timeout: "1 minute" },
+          { idempotencyKey: "asked" },
+        );
+        yield* agents.started(asked.runId, "first/0");
+        yield* Effect.sleep("3 minutes");
+        // Answered after two and a half minutes: the minute it had is not used up yet.
+        agents.waitOnPerson({ open: false, waitedMs: 150_000 });
+        yield* agents.end(asked.runId, "first/0", { output: { head: "answered" } });
+        const done = yield* workflows.waitFor(asked.runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "answered"]);
+        assert.deepStrictEqual(agents.interrupted, []);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

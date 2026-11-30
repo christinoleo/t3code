@@ -312,6 +312,30 @@ const make = Effect.gen(function* () {
         };
       }
     }),
+    personWait: Effect.fn("WorkflowAgentThreads.personWait")(function* (thread, sinceMillis) {
+      if (elsewhere(thread.environment) !== undefined) return { open: false, waitedMs: 0 };
+      const records = yield* threads
+        .getThreadRecords(ThreadId.make(thread.threadId), ["runtimeRequests"])
+        .pipe(Effect.mapError(failed("Could not read the thread's questions")));
+      const now = yield* Clock.currentTimeMillis;
+      let open = false;
+      let waitedMs = 0;
+      for (const request of records.runtimeRequests) {
+        // T3 answers these itself; every other request waits on a person.
+        if (request.kind === "dynamic_tool_call") continue;
+        const pending = request.status === "pending";
+        open ||= pending;
+        const from = Math.max(DateTime.toEpochMillis(request.createdAt), sinceMillis);
+        const to =
+          request.resolvedAt !== null
+            ? DateTime.toEpochMillis(request.resolvedAt)
+            : pending
+              ? now
+              : from;
+        waitedMs += Math.max(0, to - from);
+      }
+      return { open, waitedMs };
+    }),
     interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target) {
       const environment = elsewhere(target.environment);
       if (environment !== undefined)
@@ -343,6 +367,9 @@ const make = Effect.gen(function* () {
     }),
     result: Effect.fnUntraced(function* (turn, options) {
       return yield* withoutRoutineSpans(agents.result(turn, options));
+    }),
+    personWait: Effect.fnUntraced(function* (thread, sinceMillis) {
+      return yield* withoutRoutineSpans(agents.personWait!(thread, sinceMillis));
     }),
     interrupt: Effect.fnUntraced(function* (target) {
       return yield* withoutRoutineSpans(agents.interrupt(target));

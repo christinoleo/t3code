@@ -129,6 +129,9 @@ export const TurnEnd = Schema.Union([
 ]);
 export type TurnEnd = typeof TurnEnd.Type;
 
+const NO_PERSON_WAIT = { open: false, waitedMs: 0 };
+const PERSON_RECHECK_MS = 60_000;
+
 /** The turn's result, or its thread stopped when the step's time is up. */
 export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   agent: watch,
@@ -146,16 +149,30 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
               Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
             ),
       );
+  const personWait =
+    agents.personWait === undefined || startedAt === undefined
+      ? Effect.succeed(NO_PERSON_WAIT)
+      : agents.personWait(threadOf, startedAt).pipe(Effect.orElseSucceed(() => NO_PERSON_WAIT));
   const settled = Effect.gen(function* () {
     if (watch.timeoutMs === undefined || startedAt === undefined) {
       return { result: yield* resultOf(watch.quietMs) };
     }
     const limit = Duration.millis(watch.timeoutMs);
-    const left = startedAt + watch.timeoutMs - (yield* Clock.currentTimeMillis);
-    const result = yield* resultOf(watch.quietMs).pipe(
-      Effect.timeoutOption(Duration.millis(Math.max(0, left))),
-    );
-    if (Option.isSome(result)) return { result: result.value };
+    // The clock stops while the agent waits on a person, and never runs out with a question open.
+    for (let first = true; ; first = false) {
+      const person = yield* personWait;
+      const left = Math.max(
+        0,
+        startedAt + watch.timeoutMs + person.waitedMs - (yield* Clock.currentTimeMillis),
+      );
+      if (!first && left === 0 && !person.open) break;
+      const result = yield* resultOf(watch.quietMs).pipe(
+        Effect.timeoutOption(
+          Duration.millis(person.open ? Math.max(left, PERSON_RECHECK_MS) : left),
+        ),
+      );
+      if (Option.isSome(result)) return { result: result.value };
+    }
     // A stop that still fails pauses the run, so resuming tries the stop again. A step that
     // returns its failure says the turn may still be running.
     const stopping = agents

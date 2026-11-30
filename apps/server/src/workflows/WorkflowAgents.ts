@@ -63,6 +63,11 @@ export const AgentResult = Schema.Struct({
 });
 export type AgentResult = typeof AgentResult.Type;
 
+export interface PersonWait {
+  readonly open: boolean;
+  readonly waitedMs: number;
+}
+
 /** What a continued thread says to options that only shape a new one. */
 export const launchOnContinue = new WorkflowAgentError({
   reason:
@@ -107,6 +112,15 @@ export class WorkflowAgents extends Context.Service<
       turn: AgentTurn,
       options?: { readonly quiet?: Duration.Duration | undefined },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
+    /**
+     * How long the thread has waited on a person since `sinceMillis`, for its questions and
+     * approvals, and whether one is open now. A step's time limit leaves that time out. Without
+     * it, a step's time runs on while a person has not answered.
+     */
+    readonly personWait?: (
+      thread: { readonly threadId: string; readonly environment?: string | undefined },
+      sinceMillis: number,
+    ) => Effect.Effect<PersonWait, WorkflowAgentError>;
     /**
      * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
      * to stop: the turn had already ended.
