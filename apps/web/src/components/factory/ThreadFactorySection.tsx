@@ -35,6 +35,7 @@ const STATE_WORDS = {
   done: msg("Done", { $context: "factory task state" }),
   dropped: msg("Dropped", { $context: "factory task state" }),
 } satisfies Record<TaskState, string>;
+const IN_SESSION = msg("In session", { $context: "factory task state: Leo works it in its thread" });
 
 export function ThreadFactorySection(props: {
   readonly environmentId: EnvironmentId;
@@ -115,7 +116,7 @@ function FactoryTaskRow(props: {
               : "shrink-0 text-2xs text-muted-foreground"
           }
         >
-          {m(STATE_WORDS[task.state])}
+          {m(task.inSession ? IN_SESSION : STATE_WORDS[task.state])}
         </span>
       </div>
       {task.workers.length === 0 && task.pullRequest === undefined ? null : (

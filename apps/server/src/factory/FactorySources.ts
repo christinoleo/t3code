@@ -46,11 +46,14 @@ const make = Effect.gen(function* () {
             readonly thread_id: string;
             readonly environment_id: string | null;
             readonly pull_request: string | null;
+            readonly outcome: string | null;
           }>`
             SELECT r.idempotency_key, s.name, s.status, s.thread_id, s.environment_id,
               CASE WHEN json_valid(s.result_json)
                 AND json_extract(s.result_json, '$.outcome') = 'pull-request'
-              THEN json_extract(s.result_json, '$.url') END AS pull_request
+              THEN json_extract(s.result_json, '$.url') END AS pull_request,
+              CASE WHEN json_valid(s.result_json)
+              THEN json_extract(s.result_json, '$.outcome') END AS outcome
             FROM workflow_runs r JOIN workflow_steps s ON s.run_id = r.run_id
             WHERE r.workflow = ${TASK_WORKFLOW} AND r.idempotency_key IN ${sql.in(keys)}
               AND s.kind = 'agent' AND s.thread_id IS NOT NULL
@@ -70,6 +73,9 @@ const make = Effect.gen(function* () {
           state: task.state,
           url: task.url,
           ...(pullRequest == null ? {} : { pullRequest }),
+          ...(task.state === "building" && run.at(-1)?.outcome === "session"
+            ? { inSession: true as const }
+            : {}),
           workers: run.map((step) => ({
             threadId: ThreadId.make(step.thread_id),
             environmentId:

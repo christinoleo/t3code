@@ -83,6 +83,8 @@ export const FactorySourceTask = Schema.Struct({
   url: Schema.String,
   /** The latest pull request its workers opened. */
   pullRequest: Schema.optionalKey(Schema.String),
+  /** Its session's thread is open for Leo to work it in, so it asks nothing yet. */
+  inSession: Schema.optionalKey(Schema.Literal(true)),
   /** Oldest first. */
   workers: Schema.Array(FactoryWorker),
 });

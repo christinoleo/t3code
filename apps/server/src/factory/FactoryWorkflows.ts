@@ -135,6 +135,25 @@ export const layer = Layer.effect(
               ),
             )
           : settled(Effect.provide(settleLinked(thread), services)),
+      // A session runs only on this machine, so a thread on another one is never a live session.
+      sessionEnded: (thread) =>
+        thread.environment !== undefined
+          ? Effect.succeed(true)
+          : threads.getThreadShell(ThreadId.make(thread.threadId)).pipe(
+              Effect.map(
+                (shell) =>
+                  shell === null ||
+                  shell.deletedAt !== null ||
+                  shell.archivedAt !== null ||
+                  shell.settledOverride === "settled",
+              ),
+              Effect.catch((error) =>
+                Effect.as(
+                  Effect.logWarning("factory could not read a session's thread", { thread, error }),
+                  false,
+                ),
+              ),
+            ),
       baseTouchedSinceFork: Effect.fn("FactoryWorkflows.baseTouchedSinceFork")(function* ({
         checkout,
         base,

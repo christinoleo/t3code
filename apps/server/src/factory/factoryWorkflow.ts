@@ -69,6 +69,8 @@ export interface FactoryDeps {
    * never fails, since a thread left open is no reason to hold back a task that is done.
    */
   readonly settle: (thread: AgentThread) => Effect.Effect<boolean>;
+  /** True once a session's thread is settled, archived or gone, so Leo is no longer in it. */
+  readonly sessionEnded: (thread: AgentThread) => Effect.Effect<boolean>;
   readonly baseTouchedSinceFork: (pullRequest: {
     readonly checkout: string;
     readonly base: string;
@@ -121,6 +123,8 @@ const keyUniqueAcrossStores = (task: Pick<Task, "number" | "createdAt">) =>
 export const taskBranch = (task: Pick<Task, "number" | "createdAt">, generation: number) =>
   `factory/${keyUniqueAcrossStores(task)}${generation === 0 ? "" : `-g${generation}`}`;
 const CLOSED_CHECK = Duration.minutes(10);
+const SESSION_CHECK = Duration.minutes(1);
+const SessionCheck = Schema.Literals(["live", "resolved", "ended", "superseded"]);
 
 /** Instructions live in the skill's markdown; a brief carries only the task's facts. */
 const briefFor = (skill: string, task: Brief, settings: FactoryProjectSettings, facts: Facts) =>
@@ -1054,7 +1058,33 @@ const taskWorkflow = (deps: FactoryDeps) =>
             threadId: done.thread.threadId,
           });
         }
-        const answer = yield* raise(`its ${task.kind} session is open in its thread.`, SESSION);
+        // Leo works the ticket in the session's thread, so it asks nothing until that thread ends.
+        const session = done.thread;
+        for (let checks = 1; ; checks++) {
+          const now = yield* step(
+            `in-session/${checks}`,
+            { returns: SessionCheck },
+            Effect.gen(function* () {
+              if (!ours(yield* deps.tasks.get(id))) return "superseded" as const;
+              const entries = yield* wholeTimeline(deps.tasks, id);
+              const opened = entries.findLastIndex(
+                (entry) => entry.type === "attempt" && entry.phase === "session",
+              );
+              if (entries.slice(opened + 1).some((entry) => resolvesSession(entry, session))) {
+                return "resolved" as const;
+              }
+              return (yield* deps.sessionEnded(session)) ? ("ended" as const) : ("live" as const);
+            }),
+          );
+          if (now === "superseded") return yield* superseded();
+          if (now === "resolved") return;
+          if (now === "ended") break;
+          yield* sleep(`in-session/${checks}/wait`, SESSION_CHECK);
+        }
+        const answer = yield* raise(
+          `its ${task.kind} session ended without resolving it.`,
+          SESSION,
+        );
         yield* postResolutionOnce(answer?.reason ?? "", { kind: "person", name: "you" });
       });
 
@@ -1284,6 +1314,12 @@ const wholeTimeline = Effect.fnUntraced(function* (tasks: FactoryTasks["Service"
   } while (cursor !== undefined);
   return entries;
 });
+
+const resolvesSession = (entry: TaskEntry, session: AgentThread) =>
+  entry.type === "comment" &&
+  (entry.by.kind === "person" ||
+    entry.by.kind === "tracker" ||
+    (entry.by.kind === "agent" && entry.by.threadId === session.threadId));
 
 const awaitsApproval = (last: Extract<TaskEntry, { type: "attempt" }>) =>
   last.phase === "triage" && last.outcome === "succeeded";

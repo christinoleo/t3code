@@ -99,13 +99,16 @@ const depsOver = (
   baseTouchedSinceFork: FactoryDeps["baseTouchedSinceFork"] = () => Effect.succeed(false),
   issues: MirrorIssues = fakeTracker().issues,
   ensureBranch: FactoryDeps["ensureBranch"] = () => Effect.void,
-  overrides: Partial<Pick<FactoryDeps, "machines" | "stopOrphan" | "checkMerged">> = {},
+  overrides: Partial<
+    Pick<FactoryDeps, "machines" | "stopOrphan" | "checkMerged" | "sessionEnded">
+  > = {},
 ): FactoryDeps => ({
   tasks,
   issues,
   machines: reported(() => [[undefined, report(0.1, ["alpha", "beta"])]]),
   stopOrphan: () => Effect.succeed(true),
   checkMerged: () => Effect.succeed({ passed: true, output: "" }),
+  sessionEnded: () => Effect.succeed(false),
   ...overrides,
   enabledProjects: Effect.map(Ref.get(settings), enabledProjects),
   projectSettings: (project) =>
@@ -1269,7 +1272,7 @@ it.effect("a research ticket runs unattended and ends Done with its resolution",
 );
 
 it.effect(
-  "a grilling ticket primes a thread, asks Leo there, and closes when the thread records its resolution",
+  "a grilling ticket primes a thread, asks nothing while Leo works in it, and closes on the comment that resolves it",
   () =>
     Effect.gen(function* () {
       const tasks = yield* FactoryTasks.FactoryTasks;
@@ -1291,6 +1294,51 @@ it.effect(
           const workflows = yield* Workflows.Workflows;
           yield* startedBy(yield* tickAt(0));
           const run = yield* taskRun;
+          yield* workflows.waitFor(run.runId, (found) => found.detail === "sleep in-session/2/wait");
+          expect(yield* workflows.questions).toEqual([]);
+          expect((yield* tasks.get(task.id)).state).toBe("building");
+
+          yield* tasks.comment(task.id, "SQLite, since it must survive restarts.", PERSON);
+          yield* workflows.waitFor(run.runId, (found) => found.status === "completed");
+        }),
+        { agents },
+      );
+
+      const { entries } = yield* tasks.timeline(task.id);
+      expect(statesOf(entries)).toEqual(["ready>building", "building>done"]);
+      expect(entries.filter((entry) => entry.type === "comment")).toHaveLength(1);
+      expect(settled.map((thread) => thread.threadId)).toEqual(["thread-session/1"]);
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect(
+  "a session whose thread ends without resolving its ticket asks Leo there, and a comment answers it",
+  () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const task = yield* tasks.create(
+        { scope: ProjectId.make("alpha"), kind: "grilling", title: "Which store?", body: "" },
+        PERSON,
+      );
+      const ended = yield* Ref.make(false);
+      const agents = scripted(() => ({
+        outcome: "session",
+        opening: "What must the store survive?",
+        decisions: [],
+      }));
+
+      yield* runFactory(
+        depsOver(tasks, settings, [], undefined, undefined, undefined, {
+          sessionEnded: (thread) =>
+            Effect.map(Ref.get(ended), (over) => over && thread.threadId === "thread-session/1"),
+        }),
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* startedBy(yield* tickAt(0));
+          const run = yield* taskRun;
+          yield* workflows.waitFor(run.runId, (found) => found.detail === "sleep in-session/1/wait");
+          yield* Ref.set(ended, true);
           yield* waitAsked(run.runId, 1);
           const [question] = yield* workflows.questions;
           expect(question?.thread?.threadId).toBe("thread-session/1");
@@ -1306,7 +1354,6 @@ it.effect(
       const { entries } = yield* tasks.timeline(task.id);
       expect(statesOf(entries)).toEqual(["ready>building", "building>needs-you", "needs-you>done"]);
       expect(entries.filter((entry) => entry.type === "comment")).toHaveLength(1);
-      expect(settled.map((thread) => thread.threadId)).toEqual(["thread-session/1"]);
     }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
 );
 

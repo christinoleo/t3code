@@ -189,6 +189,8 @@ describe("FactorySources", () => {
       yield* file("Waiting in the queue");
       const building = yield* file("Picked up by intake");
       yield* tasks.transition(building.id, "building", FACTORY);
+      const working = yield* file("Worked with Leo");
+      yield* tasks.transition(working.id, "building", FACTORY);
       const stuck = yield* file("Asked Leo");
       yield* tasks.transition(stuck.id, "needs-you", FACTORY);
       const shipped = yield* file("Shipped");
@@ -206,6 +208,23 @@ describe("FactorySources", () => {
       });
       yield* store.stepStarted(runId, "build/1", "agent");
       yield* store.stepThread(runId, "build/1", "thread-build", null, "turn-1");
+      const sessionRun = "run-session";
+      yield* store.runStarted({
+        runId: sessionRun,
+        workflow: TASK_WORKFLOW,
+        version: 1,
+        engineTag: `${TASK_WORKFLOW}@1`,
+        idempotencyKey: taskRunKey({ task: working.id, generation: working.generation }),
+        input: {},
+      });
+      yield* store.stepStarted(sessionRun, "session/1", "agent");
+      yield* store.stepThread(sessionRun, "session/1", "thread-session", null, "turn-1");
+      yield* store.stepEnded(sessionRun, "session/1", "completed", null);
+      yield* store.stepResult(sessionRun, "session/1", {
+        outcome: "session",
+        opening: "What must it survive?",
+        decisions: [],
+      });
 
       expect(yield* sources.read).toEqual([
         {
@@ -221,7 +240,22 @@ describe("FactorySources", () => {
                 { threadId: "thread-build", environmentId: HERE, step: "build/1", running: true },
               ],
             },
-            { key: "T3-3", title: "Asked Leo", state: "needs-you", url: stuck.url, workers: [] },
+            {
+              key: "T3-3",
+              title: "Worked with Leo",
+              state: "building",
+              url: working.url,
+              inSession: true,
+              workers: [
+                {
+                  threadId: "thread-session",
+                  environmentId: HERE,
+                  step: "session/1",
+                  running: false,
+                },
+              ],
+            },
+            { key: "T3-4", title: "Asked Leo", state: "needs-you", url: stuck.url, workers: [] },
           ],
         },
       ]);
