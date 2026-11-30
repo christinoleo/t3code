@@ -1,10 +1,15 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadKey as threadEntityKey } from "@t3tools/client-runtime/state/entities";
 import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent, type OlderSettledScope } from "@t3tools/client-runtime/state/threads";
+import {
+  isShownUnderParent,
+  movedThreadCopyKeys,
+  type OlderSettledScope,
+} from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
@@ -605,13 +610,15 @@ export async function deleteSelectedThreadEntries<
  */
 export function filterSidebarV2VisibleThreads<
   T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> &
-    SidebarScopedThread,
+    SidebarScopedThread & {
+      handoff?: SidebarThreadSummary["handoff"];
+    },
 >(
   threads: readonly T[],
   scope: SidebarThreadScope | null,
   delegatedUnderParent: ReadonlySet<string>,
 ): T[] {
-  return threads.filter(
+  const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
       !isShownUnderParent(
@@ -620,6 +627,14 @@ export function filterSidebarV2VisibleThreads<
         delegatedUnderParent,
       ) &&
       isThreadInSidebarScope(scope, thread),
+  );
+  // Only a continuation the sidebar lists hides its source; otherwise both would vanish.
+  const movedCopies = movedThreadCopyKeys(listed);
+  return listed.filter(
+    (thread) =>
+      !movedCopies.has(
+        threadEntityKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      ),
   );
 }
 
