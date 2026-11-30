@@ -60,10 +60,13 @@ const budgetFields = {
 };
 const projectFields = {
   enabled: Schema.Boolean,
-  /** Null builds with the project's default model. */
-  builder: Schema.NullOr(ModelSelection),
-  /** Null reviews with the project's default model, in a thread of its own. */
-  reviewer: Schema.NullOr(ModelSelection),
+  builder: Schema.NullOr(ModelSelection).annotate({
+    description: "Builds each task. Null uses the project's default model.",
+  }),
+  reviewer: Schema.NullOr(ModelSelection).annotate({
+    description:
+      "Reviews each pull request in a thread of its own. Null uses the project's default model.",
+  }),
   mergeMethod: PullRequestMergeMethod,
   /** Run by `sh` on the pull request merged into its base, with the base ref in `$BASE`. Empty skips it. */
   checkCommand: Schema.String,

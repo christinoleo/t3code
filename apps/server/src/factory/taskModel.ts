@@ -30,7 +30,8 @@ const byHand: Moves = { ...outside, done: ["ready"] };
 const MOVES: Record<Actor["kind"], Moves> = {
   factory: {
     ready: ["building", "dropped"],
-    building: ["reviewing", "dropped"],
+    // Done straight from Building when its pull request was merged by hand.
+    building: ["reviewing", "done", "dropped"],
     reviewing: ["building", "done", "dropped"],
   },
   person: byHand,

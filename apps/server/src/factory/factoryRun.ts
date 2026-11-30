@@ -1,0 +1,343 @@
+// One durable run per task: build, wait for checks, review, check the merge, merge. Judgment
+// lives in the worker and reviewer skills; their questions to Leo are their own, in their chats.
+import { FactoryProjectSettings, TaskState } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { pullRequests } from "../workflows/forgeApi.ts";
+import { step, stop, subject, title, workflow } from "../workflows/workflow.ts";
+import { agent, type AgentOptions, type AgentThread, ask } from "../workflows/workflowAgent.ts";
+import type { AgentLaunch } from "../workflows/WorkflowAgents.ts";
+
+export const FACTORY_WORKFLOW = "factory";
+export const MAIN = "main";
+// A builder and a reviewer each per run, on this machine.
+const RUNS_AT_ONCE = 3;
+
+export const TaskKey = Schema.Struct({
+  scope: Schema.String,
+  number: Schema.Int,
+  generation: Schema.Int,
+});
+export type TaskKey = typeof TaskKey.Type;
+
+export const TaskFacts = Schema.Struct({
+  generation: Schema.Int,
+  state: TaskState,
+  title: Schema.String,
+  body: Schema.String,
+  url: Schema.String,
+  createdAt: Schema.String,
+});
+export type TaskFacts = typeof TaskFacts.Type;
+
+const Built = Schema.Struct({ pullRequest: Schema.String });
+const Review = Schema.Struct({
+  verdict: Schema.Literals(["approve", "changes"]),
+  /** What to change, for `changes`. */
+  changes: Schema.String,
+});
+const Handoff = Schema.Struct({ handoff: Schema.String });
+const CheckResult = Schema.Struct({ passed: Schema.Boolean, output: Schema.String });
+
+export class FactoryStepError extends Schema.TaggedError<FactoryStepError>()("FactoryStepError", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+type Outside<A> = Effect.Effect<A, FactoryStepError>;
+
+/** What the run asks of the world outside the engine. A failure is retried, then asked about. */
+export interface FactoryDeps {
+  /** Null once the task is gone. */
+  readonly task: (key: TaskKey) => Outside<TaskFacts | null>;
+  /** False when the task's state or generation no longer allows the move, as after a drop. */
+  readonly move: (key: TaskKey, to: TaskState, runId: string) => Outside<boolean>;
+  readonly settings: (scope: string) => Outside<FactoryProjectSettings>;
+  /** The base branch's head on origin, fetched now. */
+  readonly baseHead: (scope: string) => Outside<string>;
+  /** The check command on the branch merged into the base's current head. */
+  readonly checkMerged: (input: {
+    readonly scope: string;
+    readonly branch: string;
+    readonly command: string;
+  }) => Outside<typeof CheckResult.Type>;
+  readonly threadGone: (thread: AgentThread) => Outside<boolean>;
+}
+
+const displayKey = (number: number) => `T3-${number}`;
+/** Unique across stores and revivals, so a reused key never builds on another task's branch. */
+const taskBranch = (key: TaskKey, createdAt: string) =>
+  `factory/${displayKey(key.number)}-${Date.parse(createdAt).toString(36)}${key.generation === 0 ? "" : `-g${key.generation}`}`;
+
+const minutes = (value: number) => Duration.minutes(value);
+
+export const makeFactoryRun = (deps: FactoryDeps) =>
+  workflow(
+    FACTORY_WORKFLOW,
+    {
+      version: 1,
+      payload: TaskKey,
+      returns: Schema.String,
+      concurrency: RUNS_AT_ONCE,
+      asks: { stuck: "Factory task stuck" },
+    },
+    (key, run) =>
+      Effect.gen(function* () {
+        const task = yield* step("task", { returns: Schema.NullOr(TaskFacts) }, deps.task(key));
+        if (task === null || task.generation !== key.generation || task.state !== "ready") {
+          return yield* stop("The task was gone, revived or no longer Ready.");
+        }
+        const name = displayKey(key.number);
+        yield* title(`${name}: ${task.title}`);
+        yield* subject(task.url);
+        const settings = yield* step(
+          "settings",
+          { returns: FactoryProjectSettings },
+          deps.settings(key.scope),
+        );
+        const { budgets } = settings;
+        const branch = taskBranch(key, task.createdAt);
+        const issue = { project: key.scope, url: task.url };
+        const links = (pr: string | undefined) => [
+          { label: name, url: task.url },
+          ...(pr === undefined ? [] : [{ label: "Pull request", url: pr }]),
+        ];
+        let moves = 0;
+        const move = (to: TaskState) =>
+          Effect.flatMap(
+            step(`move/${moves++}/${to}`, { returns: Schema.Boolean }, deps.move(key, to, run.id)),
+            (moved) => (moved ? Effect.void : stop(`${name} was dropped or revived meanwhile.`)),
+          );
+        let asked = 0;
+        /** The one question the run asks itself. Drop ends the run. */
+        const retryOrDrop = Effect.fn("factory.retryOrDrop")(function* (
+          problem: string,
+          pr: string | undefined,
+        ) {
+          const answer = yield* ask(`stuck/${asked++}`, {
+            title: `${name} is stuck: ${problem}`,
+            kind: "stuck",
+            links: links(pr),
+            choices: [
+              {
+                value: "Retry",
+                description:
+                  "Tries again, on the same thread where there is one. Nothing else changes.",
+              },
+              { value: "Drop", description: "Drops the task. Its branch and pull request stay." },
+            ],
+          });
+          if (Option.isSome(answer) && answer.value.choice === "Retry") return;
+          yield* move("dropped");
+          return yield* stop(`Dropped: ${problem}`);
+        });
+        /** A step that touches git or the host: retried free, then Retry or Drop. */
+        const hiccupProof = Effect.fn("factory.hiccupProof")(function* <A, I>(
+          label: string,
+          returns: Schema.Codec<A, I>,
+          effect: Outside<A>,
+        ) {
+          for (let attempt = 0; ; attempt++) {
+            const tried = yield* step.try(
+              `${label}/${attempt}`,
+              { returns, retry: { times: budgets.infraRetries } },
+              effect,
+            );
+            if (tried.outcome === "done") return tried.value;
+            yield* retryOrDrop(`${label} failed: ${tried.reason}`, undefined);
+          }
+        });
+
+        /**
+         * One agent's job to its result. A turn that died or never started is retried free on the
+         * same thread; anything else asks Retry or Drop. A thread that is gone hands off to a
+         * new one, through a handoff written with the `handoff` skill.
+         */
+        const job = Effect.fn("factory.job")(function* <A, I>(
+          label: string,
+          spec: {
+            readonly fresh: Omit<AgentOptions<A, I>, "returns" | "timeout" | "thread">;
+            readonly thread: AgentThread | undefined;
+            readonly prompt: string;
+            readonly returns: Schema.Codec<A, I>;
+            readonly timeoutMinutes: number;
+            readonly pr: string | undefined;
+          },
+        ) {
+          let thread = spec.thread;
+          let prompt = spec.prompt;
+          let handoff = "";
+          let freeRetries = budgets.infraRetries;
+          for (let attempt = 0; ; attempt++) {
+            const at = `${label}/${attempt}`;
+            const timing = { returns: spec.returns, timeout: minutes(spec.timeoutMinutes) };
+            const result = yield* agent.try(
+              at,
+              thread === undefined
+                ? { ...spec.fresh, ...timing, brief: `${spec.fresh.brief}${handoff}` }
+                : { ...timing, thread, brief: prompt },
+            );
+            if (result.outcome === "done") return result;
+            thread = result.thread ?? thread;
+            if ((result.cause === "died" || result.cause === "unstarted") && freeRetries-- > 0) {
+              prompt = `Your last turn ended before you finished (${result.reason}). Pick up where you left off, and submit your result with \`t3_submit_output\`.`;
+            } else {
+              yield* retryOrDrop(result.reason, spec.pr);
+              freeRetries = budgets.infraRetries;
+              prompt = `Leo asked to retry after: ${result.reason}\nPick up where you left off, and submit your result with \`t3_submit_output\`.`;
+            }
+            if (thread === undefined) continue;
+            const gone = thread;
+            if (!(yield* hiccupProof(`${at}/gone`, Schema.Boolean, deps.threadGone(gone))))
+              continue;
+            const written = yield* agent(`${at}/handoff`, {
+              project: key.scope,
+              title: `${name} handoff`,
+              returns: Handoff,
+              brief: [
+                `The agent working on ${name} (${task.url}) in thread ${gone.threadId} is gone. Use the \`handoff\` skill to write the handoff the next agent needs, from what survives:`,
+                `- the task, with \`read_issue\`;`,
+                `- branch \`${branch}\` on origin${spec.pr === undefined ? "" : `, and its pull request ${spec.pr}`};`,
+                `- thread ${gone.threadId}'s transcript, if \`t3_thread_read\` still reads it.`,
+                `Change nothing. Submit the handoff document with \`t3_submit_output\`.`,
+              ].join("\n"),
+            });
+            handoff = `\n\n## Handoff from the previous agent\n\n${written.value.handoff}`;
+            thread = undefined;
+          }
+        });
+
+        const builder = {
+          project: key.scope,
+          title: `${name} build: ${task.title}`,
+          issue,
+          ...(settings.builder === null ? {} : { model: settings.builder }),
+          workspace: { type: "worktree", baseRef: MAIN, branch, startFromOrigin: true },
+          brief: [
+            `Use the \`maestro-worker\` skill to build ${name}: ${task.title}`,
+            `Task: ${task.url}`,
+            `Branch: \`${branch}\`, which your worktree is on, from origin/${MAIN}. Push it, and open the pull request against ${MAIN}.`,
+            `Submit with \`t3_submit_output\`: the pull request's URL.`,
+            ``,
+            task.body,
+          ].join("\n"),
+        } satisfies AgentOptions<unknown, unknown> & AgentLaunch;
+        const buildTimeout = budgets.buildTimeoutMinutes;
+
+        yield* move("building");
+        let built = yield* job("build", {
+          fresh: builder,
+          thread: undefined,
+          prompt: "",
+          returns: Built,
+          timeoutMinutes: buildTimeout,
+          pr: undefined,
+        });
+        let pr = built.value.pullRequest;
+        let reviewer: AgentThread | undefined;
+        let fixRounds = 0;
+        for (let round = 0; ; round++) {
+          const standing = yield* pullRequests.wait(
+            `checks/${round}`,
+            { project: key.scope, url: pr },
+            { until: "checks", timeout: minutes(budgets.checksTimeoutMinutes) },
+          );
+          let problem: string | undefined;
+          if (Option.isNone(standing)) {
+            problem = `its checks still ran after ${budgets.checksTimeoutMinutes} minutes`;
+            yield* retryOrDrop(problem, pr);
+            continue;
+          }
+          if (standing.value.state === "merged") break;
+          if (standing.value.state === "closed") {
+            problem = `${pr} was closed. Reopen it, or open another, and submit its URL.`;
+          } else if (standing.value.checks === "failing") {
+            problem = `The checks on ${pr} failed. Fix them on the same branch and push.`;
+          } else {
+            yield* move("reviewing");
+            const reviewedBase = yield* hiccupProof(
+              `base/${round}`,
+              Schema.String,
+              deps.baseHead(key.scope),
+            );
+            const review = yield* job(`review/${round}`, {
+              fresh: {
+                project: key.scope,
+                title: `${name} review: ${task.title}`,
+                issue,
+                ...(settings.reviewer === null ? {} : { model: settings.reviewer }),
+                workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
+                brief: [
+                  `Use the \`maestro-reviewer\` skill to review ${pr} for ${name}: ${task.title}`,
+                  `Task: ${task.url}`,
+                  `Your worktree is at origin/${branch}. Do not merge: the factory merges once you approve.`,
+                  `Submit with \`t3_submit_output\`: your verdict, and for changes, what to change.`,
+                ].join("\n"),
+              },
+              thread: reviewer,
+              prompt: `The builder pushed changes to ${pr}. Review it again as the \`maestro-reviewer\` skill says, and submit your verdict.`,
+              returns: Review,
+              timeoutMinutes: budgets.reviewTimeoutMinutes,
+              pr,
+            });
+            reviewer = review.thread;
+            if (review.value.verdict === "changes") {
+              problem = `The reviewer asked for changes on ${pr}:\n\n${review.value.changes}`;
+            } else {
+              const base = yield* hiccupProof(
+                `base/${round}/now`,
+                Schema.String,
+                deps.baseHead(key.scope),
+              );
+              const check =
+                base === reviewedBase || settings.checkCommand.trim() === ""
+                  ? { passed: true, output: "" }
+                  : yield* hiccupProof(
+                      `merged-check/${round}`,
+                      CheckResult,
+                      deps.checkMerged({
+                        scope: key.scope,
+                        branch,
+                        command: settings.checkCommand,
+                      }),
+                    );
+              if (!check.passed) {
+                problem = `${MAIN} moved since the review, and \`${settings.checkCommand}\` fails on ${pr} merged into it:\n\n${check.output}`;
+              } else {
+                const merged = yield* step.try(
+                  `merge/${round}`,
+                  { returns: Schema.Void, retry: { times: budgets.infraRetries } },
+                  pullRequests.act({ project: key.scope, url: pr }, "merge", {
+                    mergeMethod: settings.mergeMethod,
+                  }),
+                );
+                if (merged.outcome === "done") break;
+                problem = `Merging ${pr} failed: ${merged.reason}. Bring the branch up to date with ${MAIN} and push.`;
+              }
+            }
+          }
+          if (++fixRounds > budgets.fixRounds) {
+            yield* retryOrDrop(`${budgets.fixRounds} fix rounds did not get ${pr} merged`, pr);
+            fixRounds = 1;
+          }
+          yield* move("building");
+          built = yield* job(`fix/${round}`, {
+            fresh: { ...builder, brief: `${builder.brief}\n\n## Where it stands\n\n${problem}` },
+            thread: built.thread,
+            prompt: `${problem}\n\nFix it on \`${branch}\`, push, and submit the pull request's URL again.`,
+            returns: Built,
+            timeoutMinutes: buildTimeout,
+            pr,
+          });
+          pr = built.value.pullRequest;
+        }
+        yield* move("done");
+        return pr;
+      }),
+  );

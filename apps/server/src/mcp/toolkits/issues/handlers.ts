@@ -1,4 +1,5 @@
 import {
+  TASK_TRACKER_KIND,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
@@ -245,6 +246,20 @@ const make = Effect.gen(function* () {
           assignees: input.assignees ?? [],
           ...(input.relations === undefined ? {} : { relations: input.relations }),
         });
+        // A T3 task shows in the chat that filed it. The task is filed either way.
+        const filer = (yield* McpInvocationContext.requireMcpCapability("issues")).thread;
+        if (scope.tracker === TASK_TRACKER_KIND && filer !== undefined) {
+          yield* threadIssues
+            .link({
+              threadId: filer.threadId,
+              ref: { ...scope, key: created.key },
+              url: created.url,
+              displayKey: created.displayKey,
+              title: input.title,
+              source: "agent",
+            })
+            .pipe(Effect.ignoreCause({ log: true }));
+        }
         return {
           ...scope,
           key: created.key,

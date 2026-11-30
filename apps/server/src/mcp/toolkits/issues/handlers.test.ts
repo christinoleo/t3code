@@ -353,6 +353,7 @@ describe("issue toolkit handlers", () => {
       expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
       expect(unbound.message).toContain("Use one of: ENG, OPS.");
       expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
+      expect(yield* Ref.get(harness.links)).toEqual([]);
     }),
   );
 
@@ -386,6 +387,12 @@ describe("issue toolkit handlers", () => {
         relations: { blockedBy: [{ key: "1" }] },
       });
       expect(yield* blocked).toEqual(["Panel"]);
+      expect(
+        (yield* Ref.get(harness.links)).map((link) => [link.threadId, link.ref.key, link.title]),
+      ).toEqual([
+        [THREAD_ID, "1", "Store"],
+        [THREAD_ID, "2", "Panel"],
+      ]);
       expect((yield* harness.call("read_issue", { key: "1" })).relations?.blocking).toMatchObject([
         { key: "2", title: "Panel" },
       ]);

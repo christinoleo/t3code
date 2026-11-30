@@ -6,6 +6,9 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -179,6 +182,8 @@ export class FactoryTasks extends Context.Service<
       reason?: string,
       generation?: number,
     ) => Effect.Effect<Task, TaskTransitionError | TaskNotFoundError | TaskStoreError>;
+    /** Each task as it is filed, edited or moves from now on, for whatever starts work on it. */
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<Task>, never, Scope.Scope>;
     /** The frontier: Ready, unblocked build tasks in one scope, oldest first. */
     readonly dispatchable: (scope: string) => Effect.Effect<ReadonlyArray<Task>, TaskStoreError>;
   }
@@ -247,6 +252,8 @@ export const shownLabels = (task: Task) => [
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const changed = yield* PubSub.unbounded<Task>();
+  const announce = (task: Task) => Effect.as(PubSub.publish(changed, task), task);
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const failed =
@@ -476,7 +483,7 @@ const make = Effect.gen(function* () {
           if (draft.blockedBy !== undefined) yield* setBlockers(id, draft.blockedBy);
           return yield* find(id);
         }),
-      );
+      ).pipe(Effect.flatMap(announce));
     },
   );
 
@@ -553,7 +560,7 @@ const make = Effect.gen(function* () {
           yield* touch(id, at).pipe(failed("update"));
           return yield* find(id);
         }),
-      );
+      ).pipe(Effect.flatMap(announce));
     },
   );
 
@@ -615,7 +622,7 @@ const make = Effect.gen(function* () {
           if (to === "dropped" && isOpen(task.state)) yield* unblockDependents(task, at, by);
           return yield* find(id);
         }),
-      );
+      ).pipe(Effect.flatMap(announce));
     },
   );
 
@@ -630,6 +637,7 @@ const make = Effect.gen(function* () {
     );
 
   return FactoryTasks.of({
+    subscribeChanges: Effect.map(PubSub.subscribe(changed), Stream.fromSubscription),
     create,
     get: find,
     byKey,
