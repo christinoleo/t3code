@@ -1171,7 +1171,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "daemons",
     title: msg("Daemons"),
     to: "/settings/daemons",
-    searchTerms: ["background process command service keep running restart maestro"],
+    searchTerms: ["background process command service keep running restart"],
   },
   {
     id: "agent-browser-access",

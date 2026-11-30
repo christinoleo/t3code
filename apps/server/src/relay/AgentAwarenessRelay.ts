@@ -59,15 +59,6 @@ export class AgentAwarenessRelay extends Context.Service<
   AgentAwarenessRelay,
   {
     readonly publishThread: (threadId: ThreadId) => Effect.Effect<void>;
-    /**
-     * Publishes a state no thread projects, under an id that names no thread, such as a Workflows
-     * question. Null clears it. A state already published is skipped, and every one is published
-     * again whenever the relay link is caught up.
-     */
-    readonly publishActivity: (
-      id: ThreadId,
-      state: RelayAgentActivityState | null,
-    ) => Effect.Effect<void>;
     readonly drain: Effect.Effect<void>;
     readonly requestCatchUp: () => Effect.Effect<void>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
@@ -449,7 +440,6 @@ export const make = Effect.gen(function* () {
   // its first alert time through parent renames, relinks and the parent's own requests.
   const childAlertByThread = new Map<ThreadId, SubagentAlert>();
   const subagentRequests = new Map<ThreadId, SubagentRequest>();
-  const activityById = new Map<ThreadId, RelayAgentActivityState | null>();
 
   const readSecretString = (name: string) =>
     secrets
@@ -589,25 +579,6 @@ export const make = Effect.gen(function* () {
         deliveries: deliveryStats(response.deliveries),
       });
     });
-
-    if (activityById.has(threadId)) {
-      const state = activityById.get(threadId) ?? null;
-      const identity = agentAwarenessPublishIdentity(state);
-      const published = yield* Ref.get(publishedStateByThreadRef);
-      if (
-        published.get(threadId) !== identity &&
-        (state !== null || hasLivePublishedState(published, threadId))
-      ) {
-        yield* publishState({ projectId: null, state, reason: "activity" }).pipe(
-          withRelayClientTracing,
-        );
-        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(threadId, identity),
-        );
-      }
-      if (state === null) activityById.delete(threadId);
-      return;
-    }
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
@@ -921,15 +892,14 @@ export const make = Effect.gen(function* () {
       projects: projectSnapshot.projects,
       threads: [...activitySnapshot.threads, ...liveChildren.filter((thread) => thread !== null)],
     });
-    const publishIds = [...activeThreadIds, ...activityById.keys()];
-    if (publishIds.length === 0) {
+    if (activeThreadIds.length === 0) {
       yield* Effect.logDebug("agent activity snapshot has no publishable threads");
       return "published" as const;
     }
     yield* Effect.logInfo("publishing active agent activity snapshot", {
-      count: publishIds.length,
+      count: activeThreadIds.length,
     });
-    yield* Effect.forEach(publishIds, enqueueThreadPublish, { discard: true });
+    yield* Effect.forEach(activeThreadIds, enqueueThreadPublish, { discard: true });
     yield* worker.drain;
     return "published" as const;
   });
@@ -1027,10 +997,6 @@ export const make = Effect.gen(function* () {
 
   return AgentAwarenessRelay.of({
     publishThread,
-    publishActivity: Effect.fn("AgentAwarenessRelay.publishActivity")(function* (id, state) {
-      activityById.set(id, state);
-      yield* enqueueThreadPublish(id);
-    }),
     drain: worker.drain,
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);

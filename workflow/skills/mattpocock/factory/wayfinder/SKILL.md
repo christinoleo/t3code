@@ -107,27 +107,12 @@ Ruling something out of scope is a scoping act, not a step on the route. When a 
 
 When the project's tracker is T3's own (`t3`, the factory's task store), its wayfinding operations are:
 
-- **Map:** a task labelled `kind/map`. The factory never runs it.
+- **Map:** a task labelled `kind/map`. The factory runs only build tasks, so never a map or its non-build tickets.
 - **Ticket type:** a `kind/<type>` label (`kind/research`, `kind/grilling`, `kind/prototype`, `kind/task`) in place of `wayfinder:<type>`.
-- **Child and blocking:** `relations.parent` (the map) and `relations.blockedBy` on `create_issue` and `update_issue`. Pass the blockers when you create a ticket, not in a second pass: a Ready ticket with no open blocker is taken within a minute.
-- **Claim:** the factory's, not yours. It moves a ticket from Ready to Building when it takes it, so do not assign anyone.
+- **Child and blocking:** `relations.parent` (the map) and `relations.blockedBy` on `create_issue` and `update_issue`. Pass the blockers when you create a ticket, not in a second pass: with the factory on, a Ready build ticket with no open blocker starts as soon as it is filed.
+- **Claim:** tasks have no assignees. The factory moves a build ticket from Ready to Building when it takes it.
 - **Frontier:** the map's children (`read_issue` on the map) that are Ready and carry no `blocked` label (`list_issues` shows the labels).
-- **Body:** the agent that resolves a ticket gets its body and nothing else. Start it with `## Question`, then the four sections of `to-tickets`' T3 task template (Why, with the user's words quoted; What the user sees when it's done; Done means; Known so far). Build tickets that graduate from the map go through `to-tickets`. File from the thread charting the map, never with `gh issue create`, so the tickets show in its Factory panel.
-
-With the factory on for the project, it runs every frontier ticket itself: research alone, and each grilling, prototype or task ticket in a thread it primes for Leo, with a Needs-you question that links to it. So charting there skips step 5, and Leo works a hands-on ticket from its primed thread.
-
-## Run by the factory
-
-When your brief says the ticket is run by the factory, it names one ticket (`T3-<n>` and its link) and its `Kind`. Resolve that ticket as [Work through the map](#work-through-the-map) says from step 3, with these changes:
-
-- Read the ticket with `read_issue` on its link. Its parent is the map; a ticket with no parent has no map, so skip the map steps below. It is already claimed, so skip step 2.
-- **Research:** resolve it alone with the `research` skill, and push the findings to a `research/<name>` branch, but do not comment on or close the ticket yourself. Then submit `resolved` with the `resolution`: the answer and a pointer to the branch. When the ticket's body names another skill, as the retro the factory files after an epic does, use that skill in place of `research` and push no branch.
-- **Grilling, prototype, or a task only Leo can do:** prime the session. Read the map, the ticket, the closed tickets it builds on and the code it concerns. Then post your opening as your last message: the first question, the prototype, or the checklist. Submit `session` with that `opening`, which asks Leo to join you in this thread. Then stay in the thread and work the ticket with him, as its type's skill says. When the session reaches its answer, post the answer on the ticket with `comment_on_issue`. That comment is the resolution, and the factory closes the ticket.
-- **A task you can do alone:** do it, and submit `resolved`.
-- **Step 4 and 5:** the factory posts a submitted resolution as the ticket's comment and closes it. You still add the map's Decisions-so-far line with `update_issue`, and file the tickets the answer surfaced as children of the map.
-- When you cannot resolve or prime it, submit `gave-up` with `why` and what to `tryNext`.
-
-Submit through `t3_submit_output`. Every report carries `decisions`: each reversible call you made, as `{ what, why, alternative }`. Do not settle your thread; the factory settles it once the ticket is done.
+- **Body:** the agent that resolves a ticket gets its body and nothing else. Start it with `## Question`, then the four sections of `to-tickets`' T3 task template (Why, with the user's words quoted; What the user sees when it's done; Done means; Known so far). Build tickets that graduate from the map go through `to-tickets`. File from the thread charting the map, never with `gh issue create`, so the tickets show in its issues.
 
 ## Invocation
 
@@ -153,6 +138,6 @@ User invokes with a map (URL or number). A ticket is **optional**: without one, 
 3. Resolve it as the type its `wayfinder:<type>` label names (see [Ticket Types](#ticket-types)). Read the label, not just the body: the body never states the type. **Zoom as needed**: fetch the full body of any related or closed ticket on demand; use whichever skills the `## Notes` block names. If in doubt, use the "grilling" skill.
 4. Record the resolution: post the answer as a **resolution comment**, **close** the issue, and **append a context pointer** to the map's Decisions-so-far.
 5. Add newly-surfaced tickets (create-then-wire); graduate any fog the answer has made specifiable, clearing each graduated patch from **Not yet specified** so it lives only as its new ticket. If the answer reveals that a ticket (this one or another) sits beyond the destination, **rule it out of scope** rather than resolving it on the route. If the decision invalidates other parts of the map, update or delete those tickets.
-6. If no tickets remain but **Not yet specified** still holds fog, ask the user, as a structured question if your harness offers one, whether to graduate it into tickets or rule it out of scope. If no tickets remain and the fog is clear, the way to the destination is charted: break the destination into implementation tickets with the "to-tickets" skill (if the destination is a spec, publish it with "to-spec" first and give that issue to "to-tickets"), then hand them to the "maestro" skill to dispatch. Where a maestro daemon already covers the repo, filing them with `ready-for-agent` is the whole handoff.
+6. If no tickets remain but **Not yet specified** still holds fog, ask the user, as a structured question if your harness offers one, whether to graduate it into tickets or rule it out of scope. If no tickets remain and the fog is clear, the way to the destination is charted: break the destination into implementation tickets with the "to-tickets" skill (if the destination is a spec, publish it with "to-spec" first and give that issue to "to-tickets"), and file them as T3 tasks: with the factory on for the project, filing them is the whole handoff.
 
 The user may run unblocked tickets in parallel, so expect other sessions to be editing the tracker concurrently.

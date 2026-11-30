@@ -5,12 +5,9 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
   TASK_TRACKER_KIND,
-  type FactoryProjectSettings,
   type FactoryProjectSettingsPatch,
-  type ServerSettings,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -18,25 +15,13 @@ import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 
-/** A project whose factory is on. Its queue, the task store scope, is the project's id. */
-export interface FactoryProject {
-  readonly id: ProjectId;
-  readonly scope: string;
-  readonly settings: FactoryProjectSettings;
-}
-
-export const enabledProjects = (settings: ServerSettings): ReadonlyArray<FactoryProject> =>
-  Object.entries(settings.factory.projects).flatMap(([id, project]) =>
-    project.enabled ? [{ id: ProjectId.make(id), scope: id, settings: project }] : [],
-  );
-
 /**
  * Changes one project's factory settings and returns them. Turning the factory on binds the
  * project's Issues to its queue first, so a binding that fails leaves the factory off.
  */
 export const configure = Effect.fn("FactorySettings.configure")(function* (
   projectId: ProjectId,
-  patch: Omit<FactoryProjectSettingsPatch, "enabledAt">,
+  patch: FactoryProjectSettingsPatch,
 ) {
   const projects = yield* ProjectService.ProjectService;
   const settings = yield* ServerSettingsService.ServerSettingsService;
@@ -50,12 +35,10 @@ export const configure = Effect.fn("FactorySettings.configure")(function* (
   }
   const saved = yield* settings.getSettings;
   const current = factoryProjectSettingsOf(saved, projectId);
-  const now = DateTime.formatIso(yield* DateTime.now);
   const next = factorySettingsPatch(
     current,
     projectId,
     patch,
-    now,
     resolveProjectSettings(saved, projectId, project.value).settings.defaultModelSelection,
   );
   if (next === null) {

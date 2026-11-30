@@ -2,7 +2,6 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
-import { useFactoryThreadState } from "../factory/factorySources";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -47,7 +46,6 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
-  FactoryIcon,
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
@@ -650,7 +648,6 @@ const TOP_STATUS_ICONS = {
   failed: CircleAlertIcon,
   done: CircleCheckIcon,
   woke: AlarmClockIcon,
-  factory: FactoryIcon,
 } as const;
 
 function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
@@ -665,7 +662,6 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline";
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
-  statusInTimeSlot?: boolean | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
   snoozeSupported: boolean;
@@ -889,7 +885,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
-  const factory = useFactoryThreadState(thread.environmentId, thread.id);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -957,27 +952,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         icon: "woke" as const,
                         className: "text-warning-foreground",
                       }
-                    : factory !== null
+                    : isUnread
                       ? {
-                          label:
-                            factory === "needs-you"
-                              ? gt("Needs you", { $context: "factory task state" })
-                              : gt("Factory", {
-                                  $context: "thread status: work it filed is open",
-                                }),
-                          icon: "factory" as const,
-                          className:
-                            factory === "needs-you"
-                              ? "text-warning-foreground"
-                              : "text-info-foreground",
+                          label: gt("Done", { $context: "thread status" }),
+                          icon: "done" as const,
+                          className: "text-success-foreground",
                         }
-                      : isUnread
-                        ? {
-                            label: gt("Done", { $context: "thread status" }),
-                            icon: "done" as const,
-                            className: "text-success-foreground",
-                          }
-                        : null;
+                      : null;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -1764,7 +1745,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
     const inFolder = variant === "folder" || multiline;
-    const oneLineStatusTakesTimeSlot = inFolder || props.statusInTimeSlot === true;
     return (
       <li
         data-thread-item={threadKey}
@@ -1883,7 +1863,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
-                  ) : oneLineStatusTakesTimeSlot && topStatus ? (
+                  ) : inFolder && topStatus ? (
+                    // Folder rows have no status line, so the status takes the time slot.
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",

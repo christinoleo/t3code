@@ -111,7 +111,7 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "working-header" | "snoozed-header" | "workers-header" | "settled-header";
+  marker: "working-header" | "snoozed-header" | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
@@ -125,9 +125,7 @@ export function SidebarSectionHeader(props: {
       ? "working"
       : props.marker === "snoozed-header"
         ? "snoozed"
-        : props.marker === "workers-header"
-          ? "workers"
-          : "settled";
+        : "settled";
   // An empty shelf keeps its sortable slot, which drag projection reads; its placeholder takes drops.
   if (props.count === 0) {
     return (

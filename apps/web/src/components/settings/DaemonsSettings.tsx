@@ -513,7 +513,7 @@ function DaemonEditorDialog({
               <Input
                 id="daemon-name"
                 value={name}
-                placeholder="maestro"
+                placeholder="watcher"
                 onChange={(event) => setName(event.target.value)}
               />
             </Field>
@@ -525,7 +525,8 @@ function DaemonEditorDialog({
               <Textarea
                 id="daemon-command"
                 value={command}
-                placeholder="./queue.sh --loop ~/projects/app"
+                // oxlint-disable-next-line t3code/no-untranslated-copy -- a shell command
+                placeholder="vp run dev"
                 onChange={(event) => setCommand(event.target.value)}
               />
             </Field>

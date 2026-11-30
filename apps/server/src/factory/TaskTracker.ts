@@ -128,18 +128,7 @@ const toComment = (entry: TaskEntry): ReadonlyArray<IssueComment> => {
     createdAt: entry.at,
     url: null,
   });
-  switch (entry.type) {
-    case "comment":
-      return [comment(entry.body)];
-    case "decision":
-      return [
-        comment(
-          `**Decided:** ${entry.decision.what}\n\n**Why:** ${entry.decision.why}\n\n**Instead of:** ${entry.decision.alternative}`,
-        ),
-      ];
-    default:
-      return [];
-  }
+  return entry.type === "comment" ? [comment(entry.body)] : [];
 };
 
 const toEvent = (entry: TaskEntry): ReadonlyArray<IssueEvent> => {

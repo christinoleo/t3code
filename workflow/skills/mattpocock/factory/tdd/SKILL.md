@@ -21,7 +21,7 @@ A **seam** is the public boundary you test at: the interface where you observe b
 
 **Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
 
-Ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses. When nobody can confirm them, as in an unattended run, record the seams and those notes where the reviewer will read them (under `maestro`: a `maestro: decided` comment on the issue), and treat that record as the agreement.
+Ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses. When nobody can confirm them, as in an unattended run, record the seams and those notes where the reviewer will read them (for a factory worker: the PR body's decisions), and treat that record as the agreement.
 
 ## Should this test exist?
 

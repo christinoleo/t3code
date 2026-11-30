@@ -446,7 +446,6 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Configure", "Configuring", "Configured", "the factory"],
     "factory-configure",
   ),
-  factory_machine: tool(["Read", "Reading", "Read", "this machine's load"], "environment-read"),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   t3_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],

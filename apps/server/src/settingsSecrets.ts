@@ -4,8 +4,6 @@ import {
   CloudSpeechCredentials,
   CodexSettings,
   EasDeviceHostConfig,
-  FactoryPosthog,
-  type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
@@ -56,7 +54,6 @@ const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
-const factoryPosthogSecretFields = secretSettingsFields(FactoryPosthog);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -253,17 +250,8 @@ function mapSecretFieldGroups(
       ) as SimlockDeviceHostConfig,
   );
 
-  // Fork-only (christinoleo/t3code#132).
-  const factoryPosthog = Object.fromEntries(
-    Object.entries(settings.factory.posthog).map(([projectId, posthog]) => [
-      projectId,
-      mapFields(posthog, factoryPosthogSecretFields, () => `factory-posthog-${encode(projectId)}`),
-    ]),
-  ) as ServerSettings["factory"]["posthog"];
-
   return {
     ...settings,
-    factory: { ...settings.factory, posthog: factoryPosthog },
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,
@@ -387,20 +375,5 @@ export function withoutRedirectedSecrets(
     simlockDeviceHosts: next.simlockDeviceHosts.map((host) =>
       rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
     ),
-    factory: {
-      ...next.factory,
-      posthog: Object.fromEntries(
-        Object.entries(next.factory.posthog).map(([id, posthog]) => {
-          const previous = current.factory.posthog[id as ProjectId];
-          // The key and URL save from separate rows, so a key saved first has no address yet.
-          return [
-            id,
-            previous?.projectUrl === ""
-              ? posthog
-              : rebound(posthog, previous, "apiKey", "projectUrl"),
-          ];
-        }),
-      ) as ServerSettings["factory"]["posthog"],
-    },
   };
 }

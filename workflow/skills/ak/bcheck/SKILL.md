@@ -20,7 +20,13 @@ gh issue view <id>
 ```
 
 If no argument provided, find the next issue on the frontier (open, specified for an agent, no
-open blocker, not claimed) with the query from `maestro` Dispatcher step 3.
+open blocker, not claimed):
+
+```bash
+gh issue list --label ready-for-agent --state open --limit 50 \
+  --search "-is:blocked -label:in-progress -label:ready-for-human sort:created-asc" \
+  --json number,title,labels
+```
 
 Pick the first (oldest, highest priority) issue from the list. Run `gh issue view <id>` on it.
 
@@ -130,7 +136,7 @@ If scope alone triggered planning, split the issue into sub-issues with the `to-
 
 5. Get the user's approval of the audited plan, then implement it and ship it with the `full-send` skill.
 
-Whichever path you took: after the merge, if the issue's parent `epic` has no open sub-issues left, close it as `maestro` Dispatcher step 4 does.
+Whichever path you took: after the merge, if the issue's parent `epic` has no open sub-issues left, close it.
 
 ## Rules
 
@@ -147,4 +153,4 @@ Whichever path you took: after the merge, if the issue's parent `epic` has no op
 - The threshold is: "Could a competent developer who knows this codebase start coding right now
   without asking any questions?" If yes, start. If no, plan.
 
-**Related:** One issue, in this session. For several in parallel, offer `maestro`. Ask before switching skills.
+**Related:** One issue, in this session. On a project whose factory is on, file the work as T3 tasks instead, and the factory builds them. Ask before switching skills.

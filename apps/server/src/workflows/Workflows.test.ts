@@ -2815,21 +2815,10 @@ it.effect("a watcher sees a question leave when it is withdrawn while its run is
           Effect.timeoutOption("30 seconds"),
           Effect.forkScoped,
         );
-        const openListed = yield* Deferred.make<ReadonlyArray<string>>();
-        const openLeft = yield* workflows.openQuestions.pipe(
-          Stream.map((open) => open.map((question) => question.title)),
-          Stream.tap((titles) => Deferred.succeed(openListed, titles)),
-          Stream.drop(1),
-          Stream.runHead,
-          Effect.timeoutOption("30 seconds"),
-          Effect.forkScoped,
-        );
         assert.deepStrictEqual(yield* Deferred.await(listed), ["sure"]);
-        assert.deepStrictEqual(yield* Deferred.await(openListed), ["Sure?"]);
         assert.equal(yield* workflows.withdraw(runId, "sure", { by: "t3 CLI" }), "withdrawn");
         // The paused run is not woken, so the claim itself has to be what tells the watcher.
         assert.deepStrictEqual(Option.flatten(yield* Fiber.join(left)), Option.some([]));
-        assert.deepStrictEqual(Option.flatten(yield* Fiber.join(openLeft)), Option.some([]));
         assert.equal((yield* workflows.get(runId)).run.status, "paused");
       }).pipe(Effect.scoped),
     );

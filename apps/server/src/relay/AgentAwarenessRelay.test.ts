@@ -666,36 +666,6 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("publishes an activity no thread projects until it is cleared, once each", () =>
-    Effect.gen(function* () {
-      const { relay, shellReads, publications } = yield* makeTestRelay();
-      const id = ThreadId.make("workflow-question:run-1:needs-you/1");
-      const state: RelayAgentActivityState = {
-        environmentId: EnvironmentId.make("relay-environment"),
-        threadId: id,
-        projectTitle: "Workflows",
-        threadTitle: "T3-10 needs you",
-        phase: "waiting_for_input",
-        headline: "Waiting for input",
-        modelTitle: "Workflows",
-        updatedAt: NOW,
-        deepLink: "/workflows/relay-environment/run-1",
-      };
-      yield* relay.publishActivity(id, state);
-      yield* relay.publishActivity(id, state);
-      yield* relay.drain;
-      yield* relay.publishActivity(id, null);
-      yield* relay.publishActivity(id, null);
-      yield* relay.drain;
-      assert.deepStrictEqual(
-        publications.map((publication) => publication.state),
-        [state, null],
-      );
-      assert.isTrue(publications[0]?.url.includes("/threads/workflow-question") ?? false);
-      assert.deepStrictEqual(shellReads, []);
-    }),
-  );
-
   it.effect("republishes unchanged state with fresh credentials after relinking", () =>
     Effect.gen(function* () {
       const { relay, secrets, publications } = yield* makeTestRelay();

@@ -683,7 +683,6 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       Stream.map(([update, at]) => ("_tag" in update ? update : { ...update, definition: at })),
     ),
     counts: followed((live) => live.counts).pipe(Stream.map(([counts]) => counts)),
-    openQuestions: followed((live) => live.openQuestions).pipe(Stream.map(([open]) => open)),
     sweep: Effect.flatMap(current, (live) => live.sweep),
   });
 
@@ -948,7 +947,6 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     }),
     watch: followed((service) => service.watch),
     counts: followed((service) => service.counts),
-    openQuestions: followed((service) => service.openQuestions),
     sweep: Effect.flatMap(current, (service) => service.sweep),
   });
 
