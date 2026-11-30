@@ -5,9 +5,18 @@ import * as Schema from "effect/Schema";
 
 const decisions = Schema.Array(Decision);
 
+export const NeedsYouOption = Schema.Struct({ value: Schema.String, description: Schema.String });
+export type NeedsYouOption = typeof NeedsYouOption.Type;
+const options = Schema.optional(Schema.Array(NeedsYouOption));
+
 export const WorkerReport = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("pull-request"), url: Schema.String, decisions }),
-  Schema.Struct({ outcome: Schema.Literal("needs-you"), question: Schema.String, decisions }),
+  Schema.Struct({
+    outcome: Schema.Literal("needs-you"),
+    question: Schema.String,
+    options,
+    decisions,
+  }),
   Schema.Struct({
     outcome: Schema.Literal("gave-up"),
     why: Schema.String,
@@ -20,7 +29,12 @@ export type WorkerReport = typeof WorkerReport.Type;
 export const ReviewReport = Schema.Union([
   Schema.Struct({ outcome: Schema.Literal("approve"), decisions }),
   Schema.Struct({ outcome: Schema.Literal("changes"), requests: Schema.String, decisions }),
-  Schema.Struct({ outcome: Schema.Literal("needs-you"), question: Schema.String, decisions }),
+  Schema.Struct({
+    outcome: Schema.Literal("needs-you"),
+    question: Schema.String,
+    options,
+    decisions,
+  }),
   Schema.Struct({ outcome: Schema.Literal("gave-up"), why: Schema.String, decisions }),
 ]);
 export type ReviewReport = typeof ReviewReport.Type;

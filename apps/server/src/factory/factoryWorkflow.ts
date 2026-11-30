@@ -43,7 +43,14 @@ import {
   TaskId,
 } from "./FactoryTasks.ts";
 import * as FactoryIntake from "./intake/IntakeSource.ts";
-import { ReviewReport, TicketReport, TriageReport, VerifyReport, WorkerReport } from "./reports.ts";
+import {
+  type NeedsYouOption,
+  ReviewReport,
+  TicketReport,
+  TriageReport,
+  VerifyReport,
+  WorkerReport,
+} from "./reports.ts";
 import { type Actor, isOpen } from "./taskModel.ts";
 import * as TrackerMirror from "./TrackerMirror.ts";
 
@@ -140,13 +147,14 @@ const FREE_RETRY_CAUSES: ReadonlySet<AgentFailure> = new Set(["unstarted", "died
 type Judged = {
   readonly _tag: "done" | "opened-session" | "gave-up" | "needs-you";
   readonly detail: string;
+  readonly options?: ReadonlyArray<NeedsYouOption> | undefined;
 };
 
 const judgeWork = (report: WorkerReport): Judged =>
   report.outcome === "pull-request"
     ? { _tag: "done", detail: report.url }
     : report.outcome === "needs-you"
-      ? { _tag: "needs-you", detail: report.question }
+      ? { _tag: "needs-you", detail: report.question, options: report.options }
       : { _tag: "gave-up", detail: `${report.why} Try next: ${report.tryNext}` };
 
 const judgeReview = (report: ReviewReport): Judged =>
@@ -155,7 +163,7 @@ const judgeReview = (report: ReviewReport): Judged =>
     : report.outcome === "changes"
       ? { _tag: "done", detail: report.requests }
       : report.outcome === "needs-you"
-        ? { _tag: "needs-you", detail: report.question }
+        ? { _tag: "needs-you", detail: report.question, options: report.options }
         : { _tag: "gave-up", detail: report.why };
 
 const judgeTriage = (report: TriageReport): Judged =>
@@ -208,6 +216,28 @@ const APPROVE: ReadonlyArray<AskChoice> = [
   { value: "build", description: "File it Ready to build." },
   DROP,
 ];
+const offeredChoices = (options: ReadonlyArray<NeedsYouOption> = []) =>
+  options.filter(
+    (option, index) =>
+      option.value !== DROP.value &&
+      options.findIndex((other) => other.value === option.value) === index,
+  );
+
+const answerWith = (
+  given: { readonly choice: string; readonly reason?: string | undefined } | undefined,
+  offered: ReadonlyArray<NeedsYouOption>,
+) => {
+  const note = given?.reason?.trim() ?? "";
+  const picked = offered.find((option) => option.value === given?.choice);
+  if (picked === undefined) return note;
+  const option = `${picked.value}: ${picked.description}`;
+  return note === "" ? option : `${option}\nLeo's note: ${note}`;
+};
+
+const TAP_ONLY = "factory/tap-only/";
+const tapOnlyAt = (runId: string, nth: number) =>
+  store.entry(`${TAP_ONLY}${runId}/${nth}`, Schema.Boolean);
+
 const SESSION: ReadonlyArray<AskChoice> = [
   {
     value: "resolved",
@@ -398,12 +428,21 @@ const taskWorkflow = (deps: FactoryDeps) =>
         reason: string,
         choices: ReadonlyArray<AskChoice>,
         pullRequest?: string,
+        tapOnly = false,
       ) {
+        const nth = ++asked;
+        if (tapOnly) {
+          yield* step(
+            `tap-only/${nth}`,
+            { returns: Schema.Void },
+            tapOnlyAt(run.id, nth).set(true),
+          );
+        }
         // The store records no move to where a task already is, so asking again from Needs you
         // would leave no reason and no question a comment could answer.
         if (state === "needs-you") yield* move("building");
         yield* move("needs-you", reason);
-        const answer = yield* ask(needsYouWait(++asked), {
+        const answer = yield* ask(needsYouWait(nth), {
           title: `${task.key} needs you: ${reason}`,
           kind: "needs-you",
           choices,
@@ -414,15 +453,30 @@ const taskWorkflow = (deps: FactoryDeps) =>
               : [{ label: "Pull request", url: pullRequest }]),
           ],
         });
+        if (tapOnly) {
+          yield* step(
+            `tap-only/${nth}/answered`,
+            { returns: Schema.Void },
+            tapOnlyAt(run.id, nth).delete,
+          );
+        }
         const given = Option.getOrUndefined(answer);
         if (given?.choice === "drop") {
           return yield* drop(given.reason ?? "Dropped from its Needs-you question.", "was dropped");
         }
         return given;
       });
-      const needsYou = Effect.fnUntraced(function* (reason: string, pullRequest?: string) {
+      const needsYou = Effect.fnUntraced(function* (
+        reason: string,
+        pullRequest?: string,
+        options?: ReadonlyArray<NeedsYouOption>,
+      ) {
         yield* settleThreads;
-        const said = (yield* raise(reason, RETRY, pullRequest))?.reason?.trim() ?? "";
+        const offered = offeredChoices(options);
+        const given = yield* offered.length === 0
+          ? raise(reason, RETRY, pullRequest)
+          : raise(reason, [...offered, DROP], pullRequest, true);
+        const said = answerWith(given, offered);
         settings = yield* step(
           `settings/${asked}`,
           { returns: FactoryProjectSettings },
@@ -573,7 +627,7 @@ const taskWorkflow = (deps: FactoryDeps) =>
               return { report: tried.value, thread: tried.thread };
             }
             if (judged._tag === "needs-you") {
-              facts = { ...given, ...(yield* needsYou(detail, pullRequest)) };
+              facts = { ...given, ...(yield* needsYou(detail, pullRequest, judged.options)) };
               agentFailures = 0;
               infraStreak = 0;
               continue;
@@ -1325,6 +1379,7 @@ const answerByComment = Effect.fnUntraced(function* (
         entry.by.kind === "factory" &&
         entry.by.runId === runId,
     ).length;
+    if (Option.isSome(yield* tapOnlyAt(runId, nth).get)) continue;
     yield* signal(
       { runId, wait: needsYouWait(nth) },
       { choice, reason: comment.body },

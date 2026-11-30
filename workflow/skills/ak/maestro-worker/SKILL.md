@@ -15,7 +15,7 @@ When your brief says the task is run by the factory, it names a T3 task (`T3-<n>
 - **Integration epic:** a brief with an `Integration epic` line is an epic's final PR. Your worktree starts at `<branch>`, where every child is already merged, so build nothing new: merge the base branch into it, resolve any conflicts, prove the result, push, and open the PR from `<branch>` into the base branch.
 - **Hand off, give up, ask for help, split, settle and the final message** are replaced by one report through `t3_submit_output`. Its `outcome` is one of:
   - `pull-request`, with the PR's `url`, once it is open;
-  - `needs-you`, with the `question` only Leo can answer, as Decide or escalate names. A task too big for one PR is one: name the split you would make;
+  - `needs-you`, with the `question` only Leo can answer, as Decide or escalate names. A task too big for one PR is one: name the split you would make. When Leo picks between choices, list them as `options`, each a `{ value, description }`: a short `value` he taps (`A`, `B`), and a one-line `description` of what the option changes and what it leaves alone, so nobody reads it as touching more than it does. The factory adds Drop. His pick and any note reach the next agent as `Leo's answer`;
   - `gave-up`, with `why` and what to `tryNext`.
 
   Every report carries `decisions`, in place of `maestro: decided` comments: each reversible call you made, as `{ what, why, alternative }`. Do not settle your thread; the factory settles it once the task is done.

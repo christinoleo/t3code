@@ -754,6 +754,61 @@ it.effect("a Needs you outlives a restart, and Leo's comment on the task answers
 );
 
 it.effect(
+  "a worker's options are its question's choices, answered by a tap and not a comment",
+  () =>
+    Effect.gen(function* () {
+      const tasks = yield* FactoryTasks.FactoryTasks;
+      const settings = yield* Ref.make(settingsWith({ alpha: { enabled: true } }));
+      const task = yield* tasks.create(
+        { scope: ProjectId.make("alpha"), title: "Ship it", body: "" },
+        PERSON,
+      );
+      const started: Array<Started> = [];
+      const options = [
+        { value: "A", description: "Keep the old API; the new callers stay as they are." },
+        { value: "B", description: "Move to the new API; the sidebar is left alone." },
+        { value: "drop", description: "Not the factory's Drop." },
+      ];
+      const agents = scripted(
+        (step) =>
+          attemptOf(step) === 1
+            ? { outcome: "needs-you", question: "Which API?", options, decisions: [] }
+            : "never",
+        started,
+      );
+
+      yield* runFactory(
+        depsOver(tasks, settings),
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          yield* startedBy(yield* tickAt(0));
+          const run = yield* taskRun;
+          yield* waitAsked(run.runId, 1);
+          const [question] = yield* workflows.questions;
+          expect(question?.request).toMatchObject({
+            choices: ["A", "B", "drop"],
+            choiceDetails: [
+              options[0],
+              options[1],
+              { value: "drop", description: "Drop the task." },
+            ],
+          });
+          yield* tasks.comment(task.id, "Go with B.", PERSON);
+          yield* startedBy(yield* tickAt(1));
+          expect((yield* workflows.get(run.runId)).run.detail).toBe("needs-you/1");
+          yield* workflows.answer(run.runId, "needs-you/1", { choice: "B", reason: "Soon." });
+          yield* workflows.waitFor(run.runId, () => started.length === 2);
+        }),
+        { agents },
+      );
+
+      expect(promptOf(started, "build/2")).toContain(
+        "Leo's answer: B: Move to the new API; the sidebar is left alone.\nLeo's note: Soon.",
+      );
+    }).pipe(Effect.provide(Layer.merge(store, NodeServices.layer)), Effect.scoped),
+);
+
+it.effect(
   "red checks, requested changes and main moving each spend a fix round, and a third asks Leo",
   () =>
     Effect.gen(function* () {
