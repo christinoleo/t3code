@@ -177,7 +177,6 @@ import {
 import { environmentPresentations } from "../state/presentation";
 import {
   useFactoryNeedsYouThreadKeys,
-  useFactoryThreadKeys,
   useUnfiledFactoryWorkerStates,
 } from "./factory/factorySources";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "../state/server";
@@ -430,7 +429,6 @@ interface SidebarThreadPartitionInput {
   readonly scope: SidebarThreadScope | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly factoryThreadKeys: ReadonlySet<string>;
   readonly factoryNeedsYouKeys: ReadonlySet<string>;
   readonly factoryWorkerKeys: ReadonlyMap<string, unknown>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
@@ -591,14 +589,12 @@ function useSidebarThreads(input: {
   const settledVisibleCount =
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
-  const factoryThreadKeys = useFactoryThreadKeys();
   const factoryNeedsYouKeys = useFactoryNeedsYouThreadKeys();
   const factoryWorkerKeys = useUnfiledFactoryWorkerStates();
   const partition = partitionSidebarThreads({
     threads,
     scope,
     delegatedUnderParent,
-    factoryThreadKeys,
     factoryNeedsYouKeys,
     factoryWorkerKeys,
     serverConfigs,
@@ -824,10 +820,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
           configLoaded &&
           effectiveSnoozed(thread, { now: preciseNow }) &&
           !input.factoryNeedsYouKeys.has(threadKey),
-        settled:
-          configLoaded &&
-          thread.settledOverride === "settled" &&
-          !input.factoryThreadKeys.has(threadKey),
+        settled: configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
       });
       (section === "snoozed"

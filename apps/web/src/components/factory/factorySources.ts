@@ -52,12 +52,6 @@ const sourcesAcross = Atom.family((environmentIdsKey: string) =>
   ).pipe(Atom.withLabel(`factory:sources:${environmentIdsKey}`)),
 );
 
-const threadKeysAcross = Atom.family((environmentIdsKey: string) =>
-  Atom.make(
-    (get): ReadonlySet<string> => new Set(get(sourcesAcross(environmentIdsKey)).keys()),
-  ).pipe(Atom.withLabel(`factory:thread-keys:${environmentIdsKey}`)),
-);
-
 const needsYouThreadKeysAcross = Atom.family((environmentIdsKey: string) =>
   Atom.make(
     (get): ReadonlySet<string> =>
@@ -109,10 +103,6 @@ export function useFactoryThreadState(environmentId: EnvironmentId, threadId: Th
     (states) => states.get(key) ?? null,
   );
   return filed ?? unfiled;
-}
-
-export function useFactoryThreadKeys(): ReadonlySet<string> {
-  return useAtomValue(threadKeysAcross(useEnvironmentIdsKey()));
 }
 
 export function useFactoryNeedsYouThreadKeys(): ReadonlySet<string> {
