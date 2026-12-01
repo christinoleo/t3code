@@ -45,6 +45,9 @@ import {
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import * as WorkflowQuestionWakes from "../workflows/WorkflowQuestionWakes.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3673,3 +3676,95 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
     assert.lengthOf(projection.runs, 1);
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
+
+it.effect("wakes the chat a workflow run is about once when the run asks a question", () => {
+  const ownerThreadId = ThreadId.make("thread:workflow-owner");
+  const run = (runId: string, subject: { kind: string; key: string }) => ({
+    runId,
+    workflow: "factory",
+    version: 1,
+    title: "T3-26",
+    status: "waiting" as const,
+    detail: null,
+    result: null,
+    pauses: 0,
+    retired: false,
+    resumesAt: null,
+    parentRunId: null,
+    parentStep: null,
+    subject: { ...subject, address: null, title: "", url: null },
+    startedAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    endedAt: null,
+  });
+  const runs = new Map([
+    ["run:owned", run("run:owned", { kind: "thread", key: ownerThreadId })],
+    ["run:issue", run("run:issue", { kind: "issue", key: "t3:project:26" })],
+  ]);
+  const workflows = Layer.succeed(Workflows.Workflows, {
+    ...Workflows.disabled,
+    get: (runId) => Effect.succeed({ run: runs.get(runId)!, steps: [], references: [] }),
+  });
+  const question = (runId: string) => ({
+    runId,
+    name: "stuck/0",
+    request: {
+      title: "T3-26 is stuck: its review could not start",
+      choices: ["Retry", "Drop"],
+      choiceDetails: [{ value: "Drop", description: "Drops the task." }],
+    },
+    askedAt: "2026-12-01T10:05:00.000Z",
+    thread: null,
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const wakes = yield* WorkflowQuestionWakes.WorkflowQuestionWakes;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-workflow-owner"),
+      threadId: ownerThreadId,
+      projectId: ProjectId.make("project:workflow-owner"),
+      title: "Owner",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive-workflow-owner"),
+      threadId: ownerThreadId,
+    });
+
+    yield* wakes.wake(question("run:owned"));
+    yield* wakes.wake(question("run:owned"));
+    yield* wakes.wake(question("run:issue"));
+
+    const owner = yield* projections.getThreadProjection(ownerThreadId);
+    assert.isNull(owner.thread.archivedAt);
+    assert.deepEqual(
+      owner.messages.map((message) => [message.text, message.notification]),
+      [
+        [
+          'Workflow run run:owned "T3-26", which this chat owns, is waiting on a question: T3-26 is stuck: its review could not start. Its choices: "Retry"; "Drop" (Drops the task.). Answer it with t3_workflow action signal, runId run:owned, wait stuck/0, and value {"choice": "<choice>"}, adding "reason" where the choice needs one. Answer it when the cause is clear and fixed; otherwise ask the user, then answer it. If it is no longer open, it was answered or withdrawn.',
+          {
+            source: { kind: "system" },
+            outcome: "updated",
+            summary: 'Workflow run "T3-26" has a question',
+          },
+        ],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      WorkflowQuestionWakes.layer.pipe(
+        Layer.provide(Layer.merge(workflows, MilestoneHub.layer)),
+        Layer.provideMerge(layerTest),
+      ),
+    ),
+  );
+});
