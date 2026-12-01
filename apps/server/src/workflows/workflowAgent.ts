@@ -149,10 +149,15 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
               Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
             ),
       );
+  // A read that fails keeps the last answer, so a question still open is not taken for none.
+  let lastPersonWait = NO_PERSON_WAIT;
   const personWait =
     agents.personWait === undefined || startedAt === undefined
       ? Effect.succeed(NO_PERSON_WAIT)
-      : agents.personWait(threadOf, startedAt).pipe(Effect.orElseSucceed(() => NO_PERSON_WAIT));
+      : agents.personWait(threadOf, startedAt).pipe(
+          Effect.tap((wait) => Effect.sync(() => (lastPersonWait = wait))),
+          Effect.orElseSucceed(() => lastPersonWait),
+        );
   const settled = Effect.gen(function* () {
     if (watch.timeoutMs === undefined || startedAt === undefined) {
       return { result: yield* resultOf(watch.quietMs) };

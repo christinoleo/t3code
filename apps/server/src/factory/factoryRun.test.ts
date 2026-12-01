@@ -333,3 +333,16 @@ it.effect("checks that fail on the head a review left go to the builder before a
     assert.deepStrictEqual(setup.merges, ["merge:squash"]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("a split into no tasks is not accepted as a result", () =>
+  Effect.gen(function* () {
+    const setup = world((step) => ({
+      output: { split: step === "build/0/0" ? [] : ["T3-2"] },
+    }));
+    const done = yield* run(setup, (workflows) =>
+      Effect.flatMap(startRun(workflows), (started) => ended(workflows, started.runId)),
+    );
+    assert.deepStrictEqual([done.status, done.result], ["completed", "split into T3-2"]);
+    assert.include(setup.starts[1]?.input.prompt, "does not fit");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

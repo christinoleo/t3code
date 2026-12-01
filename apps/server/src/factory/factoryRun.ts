@@ -35,7 +35,7 @@ export type TaskFacts = typeof TaskFacts.Type;
 
 const Built = Schema.Struct({ pullRequest: Schema.String });
 /** A task too big for one PR, filed as smaller tasks instead, by their keys. */
-const Split = Schema.Struct({ split: Schema.Array(Schema.String) });
+const Split = Schema.Struct({ split: Schema.NonEmptyArray(Schema.String) });
 const Review = Schema.Struct({
   verdict: Schema.Literals(["approve", "changes"]),
   /** What to change, for `changes`. */
@@ -145,7 +145,8 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
               { value: "Drop", description: "Drops the task. Its branch and pull request stay." },
             ],
           });
-          if (Option.isSome(answer) && answer.value.choice === "Retry") return;
+          // A question withdrawn unanswered is not a decision to drop.
+          if (Option.isNone(answer) || answer.value.choice === "Retry") return;
           yield* move("dropped", problem);
           return yield* stop(`Dropped: ${problem}`);
         });
@@ -199,7 +200,8 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
             thread = result.thread ?? thread;
             if (result.cause === "unstarted" && freeRetries-- > 0) {
               // The turn never ran, so its instructions never arrived: the same ones go again.
-            } else if (result.cause === "died" && freeRetries-- > 0) {
+            } else if (result.cause === "died" && (freeRetries -= 2) >= 0) {
+              // Two retries: the engine has already tried a turn that died once more itself.
               prompt = `Your last turn ended before you finished (${result.reason}). Pick up where you left off, and submit your result with \`t3_submit_output\`.`;
             } else {
               yield* retryOrDrop(result.reason, spec.pr);
@@ -210,19 +212,24 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
             const gone = thread;
             if (!(yield* hiccupProof(`${at}/gone`, Schema.Boolean, deps.threadGone(gone))))
               continue;
-            const written = yield* agent(`${at}/handoff`, {
-              project: key.scope,
-              title: `${name} handoff`,
-              returns: Handoff,
-              brief: [
-                `The agent working on ${name} (${task.url}) in thread ${gone.threadId} is gone. Use the \`handoff\` skill to write the handoff the next agent needs, from what survives:`,
-                `- the task, with \`read_issue\`;`,
-                `- branch \`${branch}\` on origin${spec.pr === undefined ? "" : `, and its pull request ${spec.pr}`};`,
-                `- thread ${gone.threadId}'s transcript, if \`t3_thread_read\` still reads it.`,
-                `Change nothing. Submit the handoff document with \`t3_submit_output\`.`,
-              ].join("\n"),
-            });
-            handoff = `\n\n## Handoff from the previous agent\n\n${written.value.handoff}`;
+            let written: string | undefined;
+            for (let tried = 0; written === undefined; tried++) {
+              const wrote = yield* agent.try(`${at}/handoff/${tried}`, {
+                project: key.scope,
+                title: `${name} handoff`,
+                returns: Handoff,
+                brief: [
+                  `The agent working on ${name} (${task.url}) in thread ${gone.threadId} is gone. Use the \`handoff\` skill to write the handoff the next agent needs, from what survives:`,
+                  `- the task, with \`read_issue\`;`,
+                  `- branch \`${branch}\` on origin${spec.pr === undefined ? "" : `, and its pull request ${spec.pr}`};`,
+                  `- thread ${gone.threadId}'s transcript, if \`t3_thread_read\` still reads it.`,
+                  `Change nothing. Submit the handoff document with \`t3_submit_output\`.`,
+                ].join("\n"),
+              });
+              if (wrote.outcome === "done") written = wrote.value.handoff;
+              else yield* retryOrDrop(`its handoff could not be written: ${wrote.reason}`, spec.pr);
+            }
+            handoff = `\n\n## Handoff from the previous agent\n\n${written}`;
             thread = undefined;
           }
         });
