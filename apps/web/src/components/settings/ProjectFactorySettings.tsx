@@ -233,7 +233,7 @@ function CheckoutFactory({
       <SettingsRow
         title={gt("Reviewer model")}
         description={gt(
-          "Reviews each pull request in a thread of its own, never the builder's. Unset uses the project's default model.",
+          "Reviews each pull request in a thread of its own, never the builder's. Unset uses the builder's model, or the project's default model when the builder is unset too.",
         )}
         control={
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -248,7 +248,12 @@ function CheckoutFactory({
                 isComposerOwned={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 triggerAriaLabel={gt("Reviewer model")}
-                {...(factory.reviewer === null ? { triggerLabel: gt("Project default") } : {})}
+                {...(factory.reviewer === null
+                  ? {
+                      triggerLabel:
+                        factory.builder === null ? gt("Project default") : gt("Same as builder"),
+                    }
+                  : {})}
                 onInstanceModelChange={(instanceId, model) =>
                   void save({ reviewer: createModelSelection(instanceId, model) })
                 }

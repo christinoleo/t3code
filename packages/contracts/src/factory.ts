@@ -65,7 +65,7 @@ const projectFields = {
   }),
   reviewer: Schema.NullOr(ModelSelection).annotate({
     description:
-      "Reviews each pull request in a thread of its own. Null uses the project's default model.",
+      "Reviews each pull request in a thread of its own. Null uses the builder's model, or the project's default model when the builder is null too.",
   }),
   mergeMethod: PullRequestMergeMethod,
   /** Run by `sh` on the pull request merged into its base, with the base ref in `$BASE`. Empty skips it. */

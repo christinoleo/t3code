@@ -14,7 +14,11 @@ import type { IssueAddress } from "./WorkflowForge.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
-  { reason: Schema.String },
+  {
+    reason: Schema.String,
+    /** The step asks for something only a person can set up, so trying again cannot help. */
+    misconfigured: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message(): string {
     return this.reason;
@@ -45,6 +49,7 @@ export const AgentTurn = Schema.Struct({
   startedAt: Schema.optional(Schema.Number),
   /** Why no turn was started, for a step that takes that as an answer. The ids are then empty. */
   failed: Schema.optional(Schema.String),
+  misconfigured: Schema.optional(Schema.Boolean),
 });
 export type AgentTurn = typeof AgentTurn.Type;
 

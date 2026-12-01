@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { FactoryProjectSettings, type TaskState } from "@t3tools/contracts";
+import { FactoryProjectSettings, ProviderInstanceId, type TaskState } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -30,13 +30,16 @@ import { FACTORY_WORKFLOW, type FactoryDeps, makeFactoryRun, taskIssue } from ".
 
 type Started = Parameters<WorkflowAgents["Service"]["start"]>[0];
 /** How the turn of a step ends, by its key past the run id, such as `build/0/0`. */
-type Script = (step: string, input: Started) => Partial<AgentResult> | "unstartable";
+type Script = (
+  step: string,
+  input: Started,
+) => Partial<AgentResult> | "unstartable" | "misconfigured";
 
 const PR = "https://github.com/me/app/pull/7";
 const CREATED_AT = "2026-11-30T10:00:00.000Z";
 const SETTINGS = Schema.decodeSync(FactoryProjectSettings)({ enabled: true, checkCommand: "" });
 
-const world = (script: Script) => {
+const world = (script: Script, settings = SETTINGS) => {
   const task = {
     state: "ready" as TaskState,
     generation: 0,
@@ -65,7 +68,7 @@ const world = (script: Script) => {
         task.reason = reason;
         return true;
       }),
-    settings: () => Effect.succeed(SETTINGS),
+    settings: () => Effect.succeed(settings),
     baseHead: () => Effect.succeed("base-1"),
     checkMerged: () => Effect.succeed({ passed: true, output: "" }),
     threadGone: (thread) => Effect.succeed(gone.has(thread.threadId)),
@@ -78,6 +81,9 @@ const world = (script: Script) => {
         const result = script(step, input);
         if (result === "unstartable") {
           return yield* new WorkflowAgentError({ reason: "no machine" });
+        }
+        if (result === "misconfigured") {
+          return yield* new WorkflowAgentError({ reason: "no model", misconfigured: true });
         }
         results.set(input.key, result);
         return { threadId: input.thread ?? `thread-${++threads}`, turnId: input.key };
@@ -370,6 +376,49 @@ it.effect("a run stuck before its builder starts still shows on the task's issue
         );
         assert.equal(question.kind, "stuck");
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a review with no reviewer set starts on the builder's model", () =>
+  Effect.gen(function* () {
+    const builder = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" };
+    const setup = world((step) => (step.startsWith("build") ? built : approve), {
+      ...SETTINGS,
+      builder,
+    });
+    yield* run(setup, (workflows) =>
+      Effect.flatMap(startRun(workflows), (started) => ended(workflows, started.runId)),
+    );
+    assert.deepStrictEqual(
+      setup.starts.map((start) => [start.step, start.input.model]),
+      [
+        ["build/0/0", builder],
+        ["review/0/0/0", builder],
+      ],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a start refused for its configuration asks at once, with the cause", () =>
+  Effect.gen(function* () {
+    let refusals = 1;
+    const setup = world((step) =>
+      step.startsWith("build") ? (refusals-- > 0 ? "misconfigured" : built) : approve,
+    );
+    yield* run(setup, (workflows) =>
+      Effect.gen(function* () {
+        const { runId } = yield* startRun(workflows);
+        const question = yield* answer(workflows, runId, "Retry");
+        assert.include(question.request, {
+          title: "T3-1 is stuck: the agent could not be started: no model",
+        });
+        assert.equal((yield* ended(workflows, runId)).status, "completed");
+      }),
+    );
+    assert.deepStrictEqual(
+      setup.starts.slice(0, 2).map((start) => start.step),
+      ["build/0/0", "build/1/0"],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
