@@ -307,6 +307,7 @@ it("tells the next completed turn about delegated tasks its Stop interrupted, on
     task("cancelled", { cancelledRunId: RunId.make("run:child") }),
     task("finished", { status: "completed" }),
     task("delivered", { completionDelivery: { state: "delivered", observedByRunId: null } }),
+    task("workflow-step", { workflowOwned: true }),
   ];
   const pending = (runs: ReadonlyArray<OrchestrationV2Run>, providerThreadId = claudeThread) =>
     pendingStoppedDelegatedTasks({

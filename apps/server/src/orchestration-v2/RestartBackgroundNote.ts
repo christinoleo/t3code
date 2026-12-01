@@ -200,6 +200,8 @@ export function pendingStoppedDelegatedTasks(input: {
   return input.subagents.filter(
     (task) =>
       task.origin === "app_owned" &&
+      // Stop never reaches a workflow run's step, so one that ends later was not stopped by it.
+      task.workflowOwned !== true &&
       task.runId !== null &&
       stoppedRunIds.has(task.runId) &&
       task.status === "interrupted" &&
