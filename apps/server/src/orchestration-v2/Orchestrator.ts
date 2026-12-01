@@ -2572,9 +2572,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // An unknown task gives no evidence the question is obsolete.
     if (task === undefined) return false;
     const childThreadId = task.childThreadId;
+    // A workflow run's step outlives its first turn: its later turns ask too.
     if (
       childThreadId === null ||
-      ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
+      (task.workflowOwned !== true &&
+        ["completed", "failed", "cancelled", "interrupted"].includes(task.status))
     )
       return true;
     const child = yield* projectionStore

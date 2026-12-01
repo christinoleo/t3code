@@ -2566,6 +2566,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               occurredAt: now,
               payload: { ...firstTurn, status: "completed", startedAt: now, completedAt: now },
             },
+            // The task is over with its first turn; the thread goes on.
+            {
+              id: EventId.make("runtime-workflow-owned-task-done-event"),
+              type: "subagent.updated",
+              threadId: parentThreadId,
+              occurredAt: now,
+              payload: { ...build, status: "completed", completedAt: now },
+            },
           ],
         });
         yield* orchestrator.dispatch({
@@ -2599,6 +2607,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           ":fix",
         );
         yield* Fiber.join(woken);
+        const wake = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.find(
+          (run) =>
+            run.userMessageId ===
+            MessageId.make(`message:delegated-task-question:${parentThreadId}:${requestId}`),
+        );
+        assert.notInclude(["failed", "cancelled", undefined], wake?.status);
 
         // Stop in the chat leaves the step running, and the run can still start its next step.
         const stop = CommandId.make("runtime-workflow-owned-stop");

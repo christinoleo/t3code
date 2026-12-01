@@ -138,6 +138,7 @@ const make = Effect.gen(function* () {
         const task = event.payload;
         if (
           task.origin !== "app_owned" ||
+          task.workflowOwned === true ||
           task.childThreadId === null ||
           !["completed", "failed", "cancelled", "interrupted"].includes(task.status)
         ) {
