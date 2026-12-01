@@ -215,8 +215,9 @@ describe("TaskTracker", () => {
       yield* api.update!({ ...panel, labels: ["kind/build", "blocked", "ui"] });
       expect(yield* labels).toEqual(["kind/build", "blocked", "ui"]);
 
-      yield* tasks.transition((yield* tasks.byKey("alpha", 2)).id, "building", FACTORY);
-      yield* tasks.transition((yield* tasks.byKey("alpha", 2)).id, "done", FACTORY);
+      for (const step of ["building", "reviewing", "done"] as const) {
+        yield* tasks.transition((yield* tasks.byKey("alpha", 2)).id, step, FACTORY);
+      }
       expect(yield* labels).toEqual(["kind/build", "blocked", "ui"]);
       yield* api.setState!({ ...target("beta", "1"), state: "Dropped" });
       expect(yield* labels).toEqual(["kind/build", "ui"]);
@@ -230,7 +231,7 @@ describe("TaskTracker", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("refuses a relation that names no task, the task itself, or makes a wait loop", () =>
+  it.effect("refuses a relation that names no task, the task itself, or a loop", () =>
     Effect.gen(function* () {
       const { api } = yield* tracker;
       for (const title of ["One", "Two", "Three"]) {
@@ -264,10 +265,6 @@ describe("TaskTracker", () => {
       for (const relations of [{ parent: { key: "3" } }, { blockedBy: [{ key: "3" }] }]) {
         expect(yield* refused("1", relations)).toMatchObject({ reason: "failed" });
       }
-      // Two waits on its blocker 1, so 1 can't become an epic that waits on its child Two.
-      expect(
-        yield* Effect.flip(api.update!({ ...target("alpha", "1"), labels: ["integration"] })),
-      ).toMatchObject({ reason: "failed" });
     }).pipe(Effect.provide(layer)),
   );
 
@@ -293,17 +290,17 @@ describe("TaskTracker", () => {
           "Ready",
           "Building",
           "Reviewing",
-          "Needs you",
           "Done",
           "Dropped",
         ]);
         expect(yield* state).toEqual({ category: "open", name: "Ready" });
         expect(yield* Effect.flip(api.setState!({ ...issue, state: "Building" }))).toMatchObject({
-          detail: "Building is set by the factory; answer its Needs-you question instead.",
+          detail: "Building is set by the factory.",
         });
 
         yield* tasks.transition(task.id, "building", FACTORY);
         expect(yield* state).toEqual({ category: "open", name: "Building" });
+        yield* tasks.transition(task.id, "reviewing", FACTORY);
         yield* tasks.transition(task.id, "done", FACTORY);
         expect(yield* state).toEqual({
           category: "closed",
@@ -333,6 +330,7 @@ describe("TaskTracker", () => {
           (yield* api.getIssue(issue)).events.map((event) => [event.kind, event.detail]),
         ).toEqual([
           ["state-changed", "Building"],
+          ["state-changed", "Reviewing"],
           ["closed", "Done"],
           ["reopened", "Ready"],
           ["closed", "Dropped"],

@@ -22,7 +22,30 @@ export const runMergedCheck = <E>(
     () =>
       Effect.gen(function* () {
         // Left uncommitted, so the merge needs no committer identity; check:changed counts it.
-        yield* git(input.scratch, ["merge", "--no-commit", "--no-ff", input.headRef]);
+        const conflicted = yield* git(input.scratch, [
+          "merge",
+          "--no-commit",
+          "--no-ff",
+          input.headRef,
+        ]).pipe(
+          Effect.as(undefined),
+          // Git names the files only on stdout, which a failed command's error may not carry.
+          // With no file in conflict the merge failed for another reason, which is not the branch's.
+          Effect.catch((failure) =>
+            git(input.scratch, ["diff", "--name-only", "--diff-filter=U"]).pipe(
+              Effect.filterOrFail(
+                (files) => files !== "",
+                () => failure,
+              ),
+            ),
+          ),
+        );
+        if (conflicted !== undefined) {
+          return {
+            passed: false,
+            output: `It does not merge into the base cleanly. Conflicts:\n${conflicted}`,
+          };
+        }
         const result = yield* processes.run({
           command: "sh",
           args: ["-c", `exec 2>&1\n${input.command}`],

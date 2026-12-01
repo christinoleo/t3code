@@ -20,7 +20,7 @@ A peer counts when `ssh -o BatchMode=yes -o ConnectTimeout=5 <host>` works and i
 - **Production service:** the systemd user unit `t3code.service` has the drop-in `~/.config/systemd/user/t3code.service.d/source.conf`. It runs `node apps/server/dist/bin.mjs serve --base-dir ~/.t3 --no-browser`, with `EnvironmentFile=~/.t3/service.env` (`T3CODE_HOST=127.0.0.1`, `T3CODE_PORT=3773`).
 - **Real data:** `~/.t3/userdata`. The service log is `~/.t3/userdata/logs/boot-service.log`. Do not print it wholesale: it contains pairing QR codes and tokens.
 - **Tailnet:** `tailscale serve` maps this machine's tailnet name (`tailscale serve status`) to `127.0.0.1:3773`.
-- **Remotes:** origin is `christinoleo/t3code`, Leo's fork, where maestro workers merge. upstream is `pingdotgg/t3code`. Never push or open PRs upstream. Main is published, so upstream comes in by merge, never rebase.
+- **Remotes:** origin is `christinoleo/t3code`, Leo's fork, where factory workers merge. upstream is `pingdotgg/t3code`. Never push or open PRs upstream. Main is published, so upstream comes in by merge, never rebase.
 - **The release's own updater is out of the loop.** `t3 update` and the release service launcher are not used. Never repoint the unit back at `~/.t3/runtime/versions/*`.
 - **`vp` (Vite+) is not on PATH by default.** Prefix commands with `. ~/.config/vite-plus/env &&`.
 

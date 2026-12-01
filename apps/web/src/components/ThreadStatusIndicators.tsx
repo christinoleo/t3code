@@ -10,7 +10,6 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { useFactoryThreadState } from "./factory/factorySources";
 import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
@@ -995,12 +994,10 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),
     m,
   );
-  const factory = useFactoryThreadState(thread.environmentId, thread.id);
   const threadStatus = resolveThreadStatusPill({
     thread: {
       ...thread,
       lastVisitedAt,
-      factory,
     },
   });
 

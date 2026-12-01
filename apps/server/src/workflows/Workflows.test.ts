@@ -628,6 +628,13 @@ const fakeAgents = () => {
   }> = [];
   let threads = 0;
   let refusals = 0;
+  let personWait = { open: false, waitedMs: 0 };
+  const settles: Array<{
+    readonly threadId: string;
+    readonly turnId: string | undefined;
+    readonly attempt: string;
+  }> = [];
+  let settleRefusals = 0;
   const unreadable = new Set<string>();
   const unanswered = new Set<string>();
   const unstartable = new Set<string>();
@@ -676,6 +683,15 @@ const fakeAgents = () => {
         }
         return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
       },
+      personWait: () => Effect.sync(() => personWait),
+      // A turn still stopping refuses the settle; each refusal uses up one.
+      settle: (thread, attempt) =>
+        Effect.suspend(() => {
+          settles.push({ threadId: thread.threadId, turnId: thread.turnId, attempt });
+          return settleRefusals-- > 0
+            ? Effect.fail(new WorkflowAgentError({ reason: "its turn is still stopping" }))
+            : Effect.void;
+        }),
       // Counted per try, so a retry of the same stop uses up a refusal too.
       interrupt: (thread) =>
         Effect.gen(function* () {
@@ -703,6 +719,15 @@ const fakeAgents = () => {
     /** The turn of `runId` with this key cannot be started. */
     unstartable: (runId: string, key: string) => {
       unstartable.add(`${runId}/${key}`);
+    },
+    settles,
+    /** Turns down the next `count` settles. */
+    refuseSettles: (count: number) => {
+      settleRefusals = count;
+    },
+    /** What every thread has waited on a person so far, and whether a question is open. */
+    waitOnPerson: (wait: { readonly open: boolean; readonly waitedMs: number }) => {
+      personWait = wait;
     },
     /** Turns down the next `count` stops. */
     refuseStops: (count: number) => {
@@ -855,6 +880,33 @@ const about = workflow(
   },
   Effect.fn(function* (payload) {
     for (const value of payload.subjects) yield* subject(value as SubjectInput);
+    yield* wait("go", { returns: Schema.String });
+  }),
+);
+/** An agent's job, then one more turn on its thread, in a run about whatever it is given. */
+const chatOwned = workflow(
+  "chatOwned",
+  { version: 1, payload: Schema.Struct({ subjects: Schema.Array(Schema.Json) }) },
+  Effect.fn(function* (payload) {
+    for (const value of payload.subjects) yield* subject(value as SubjectInput);
+    const first = yield* agent("work", { brief: "Work.", project: "p1" });
+    yield* agent("again", { brief: "Again.", thread: first.thread });
+  }),
+);
+const TOUCHED_ISSUE = {
+  projectId: ProjectId.make("p1"),
+  tracker: "t3" as never,
+  host: "t3",
+  scope: "p1",
+  key: "5",
+};
+/** About a chat, and works on an issue it is not about. */
+const chatTouches = workflow(
+  "chatTouches",
+  { version: 1, payload: Schema.Struct({}) },
+  Effect.fn(function* () {
+    yield* subject({ threadId: "chat-3" });
+    yield* step("touch", { returns: Schema.Void }, noteReference(issueReference(TOUCHED_ISSUE)));
     yield* wait("go", { returns: Schema.String });
   }),
 );
@@ -1044,6 +1096,8 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
     ...pooled,
     about,
     aboutFinder,
+    chatTouches,
+    chatOwned,
   ];
   const engineOf = (registered: typeof all) =>
     WorkflowEngine.layer(registered, store).pipe(
@@ -2815,21 +2869,10 @@ it.effect("a watcher sees a question leave when it is withdrawn while its run is
           Effect.timeoutOption("30 seconds"),
           Effect.forkScoped,
         );
-        const openListed = yield* Deferred.make<ReadonlyArray<string>>();
-        const openLeft = yield* workflows.openQuestions.pipe(
-          Stream.map((open) => open.map((question) => question.title)),
-          Stream.tap((titles) => Deferred.succeed(openListed, titles)),
-          Stream.drop(1),
-          Stream.runHead,
-          Effect.timeoutOption("30 seconds"),
-          Effect.forkScoped,
-        );
         assert.deepStrictEqual(yield* Deferred.await(listed), ["sure"]);
-        assert.deepStrictEqual(yield* Deferred.await(openListed), ["Sure?"]);
         assert.equal(yield* workflows.withdraw(runId, "sure", { by: "t3 CLI" }), "withdrawn");
         // The paused run is not woken, so the claim itself has to be what tells the watcher.
         assert.deepStrictEqual(Option.flatten(yield* Fiber.join(left)), Option.some([]));
-        assert.deepStrictEqual(Option.flatten(yield* Fiber.join(openLeft)), Option.some([]));
         assert.equal((yield* workflows.get(runId)).run.status, "paused");
       }).pipe(Effect.scoped),
     );
@@ -3570,6 +3613,152 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run's agent threads settle once it ends, and a refused settle is tried again", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const settledFor = (runId: string) =>
+          agents.settles.filter((settle) => settle.attempt.startsWith(`${runId}:`));
+        const done = yield* workflows.start("chatOwned", { subjects: [] }, { idempotencyKey: "d" });
+        const work = yield* agents.started(done.runId, "work/0");
+        yield* agents.end(done.runId, "work/0", {});
+        assert.deepStrictEqual(settledFor(done.runId), []);
+        yield* agents.started(done.runId, "again/0");
+        yield* agents.end(done.runId, "again/0", {});
+        yield* workflows.waitFor(done.runId, status("completed"));
+        yield* Effect.sleep("1 second");
+        // With the run's last turn on the thread, so one someone took further is left alone.
+        assert.deepStrictEqual(
+          settledFor(done.runId).map((settle) => [settle.threadId, settle.turnId]),
+          [[work.thread ?? "thread-1", `${done.runId}/again/0`]],
+        );
+
+        // Cancelled mid-turn: the settle is refused while the turn stops, then tried anew.
+        agents.refuseSettles(1);
+        const cut = yield* workflows.start("chatOwned", { subjects: [] }, { idempotencyKey: "c" });
+        yield* agents.started(cut.runId, "work/0");
+        yield* workflows.waitFor(cut.runId, status("waiting"));
+        yield* workflows.cancel(cut.runId, "Dropped.");
+        yield* Effect.sleep("10 seconds");
+        const attempts = settledFor(cut.runId).map((settle) => settle.attempt);
+        assert.equal(attempts.length, 2);
+        assert.notEqual(attempts[0], attempts[1]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a settle cut off by a restart is taken up again by the next server", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        agents.refuseSettles(1);
+        const run = yield* workflows.start("chatOwned", { subjects: [] }, { idempotencyKey: "r" });
+        yield* agents.started(run.runId, "work/0");
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* workflows.cancel(run.runId, "Dropped.");
+        yield* Effect.sleep("1 second");
+        return run.runId;
+      }),
+    );
+    const refused = agents.settles.length;
+    yield* boot(Effect.sleep("1 second"));
+    assert.deepStrictEqual(
+      agents.settles.slice(refused).map((settle) => settle.attempt.startsWith(`${runId}:`)),
+      [true],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run about a chat shows on that chat and on an issue it worked on", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("chatTouches", {}, { idempotencyKey: "t" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        const onChat = yield* workflows.about({ subject: "chat-3" });
+        const onIssue = yield* workflows.about({
+          subject: "https://app.t3.codes/issues?scope=p1&key=5",
+          issue: TOUCHED_ISSUE,
+        });
+        const onOther = yield* workflows.about({
+          subject: "https://app.t3.codes/issues?scope=p1&key=6",
+          issue: { ...TOUCHED_ISSUE, key: "6" },
+        });
+        assert.deepStrictEqual(
+          [onChat, onIssue, onOther].map((about) => about.runs.map((run) => run.runId)),
+          [[runId], [runId], []],
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run about a chat starts its agents as that chat's tasks, and no other run does", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const parents = [];
+        for (const [key, subjects] of [
+          ["chat", [{ threadId: "chat-1" }]],
+          ["issue", ["https://github.com/me/app/issues/3"]],
+          ["none", []],
+        ] as const) {
+          const { runId } = yield* workflows.start(
+            "chatOwned",
+            { subjects },
+            { idempotencyKey: key },
+          );
+          const first = yield* agents.started(runId, "work/0");
+          yield* agents.end(runId, "work/0", {});
+          const again = yield* agents.started(runId, "again/0");
+          yield* agents.end(runId, "again/0", {});
+          yield* workflows.waitFor(runId, status("completed", "paused"));
+          parents.push([key, first.parent, again.parent]);
+        }
+        assert.deepStrictEqual(parents, [
+          ["chat", "chat-1", undefined],
+          ["issue", undefined, undefined],
+          ["none", undefined, undefined],
+        ]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("an agent's time stops while a person has its question, and resumes once answered", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        agents.waitOnPerson({ open: true, waitedMs: 0 });
+        const asked = yield* workflows.start(
+          "fallback",
+          { project: "p1", timeout: "1 minute" },
+          { idempotencyKey: "asked" },
+        );
+        yield* agents.started(asked.runId, "first/0");
+        yield* Effect.sleep("3 minutes");
+        // Answered after two and a half minutes: the minute it had is not used up yet.
+        agents.waitOnPerson({ open: false, waitedMs: 150_000 });
+        yield* agents.end(asked.runId, "first/0", { output: { head: "answered" } });
+        const done = yield* workflows.waitFor(asked.runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "answered"]);
+        assert.deepStrictEqual(agents.interrupted, []);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

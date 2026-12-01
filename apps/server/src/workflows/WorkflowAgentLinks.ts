@@ -231,11 +231,7 @@ export const make = Effect.gen(function* () {
         ...outputSchema,
         clientRequestId: requestId,
         // The thread there says which run it is a step of, and where that run lives.
-        workflowRun: {
-          environmentId: here,
-          ...input.origin,
-          ...(input.launch?.readOnly ? { readOnly: true } : {}),
-        },
+        workflowRun: { environmentId: here, ...input.origin },
       },
     );
     if (launched.runId === null) {

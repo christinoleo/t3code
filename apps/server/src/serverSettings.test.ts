@@ -1505,17 +1505,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               maxConcurrentSessions: 2,
             },
           ],
-          factory: {
-            posthog: {
-              [ProjectId.make("alpha")]: {
-                projectUrl: "https://us.posthog.com/project/1",
-                apiKey: "posthog-secret",
-              },
-            },
-          },
         });
         const values = [
-          "posthog-secret",
           "config-secret",
           "env-secret",
           "github-secret",
@@ -1591,7 +1582,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           }),
           sourceControlHostSecretName({ kind: "gitcafe", field: "token", serverHost: null }),
           "usage-limit-source-aHVi",
-          "factory-posthog-YWxwaGE",
         ];
         for (const name of secretNames) {
           assert.isTrue(Option.isSome(yield* store.get(name)), name);
@@ -1624,7 +1614,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             gitcafe: { token: "" },
           },
           usageLimitSources: { [UsageLimitSourceId.make("hub")]: null },
-          factory: { posthog: { [ProjectId.make("alpha")]: { apiKey: "" } } },
         });
         for (const name of secretNames) {
           assert.isTrue(Option.isNone(yield* store.get(name)));
@@ -2070,22 +2059,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           );
         }
       }
-
-      const alpha = ProjectId.make("alpha");
-      const posthog = (fields: { readonly projectUrl?: string; readonly apiKey?: string }) =>
-        service
-          .updateSettings({ factory: { posthog: { [alpha]: fields } } })
-          .pipe(Effect.map((settings) => settings.factory.posthog[alpha]?.apiKey));
-      yield* posthog({ apiKey: "saved-fixture" });
-      assert.equal(
-        yield* posthog({ projectUrl: "https://eu.posthog.com/project/42" }),
-        "saved-fixture",
-      );
-      assert.equal(
-        yield* posthog({ projectUrl: "https://eu.posthog.com/project/42/" }),
-        "saved-fixture",
-      );
-      assert.equal(yield* posthog({ projectUrl: "https://elsewhere.test/project/42" }), "");
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

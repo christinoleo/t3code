@@ -29,7 +29,7 @@ import {
   hasDesktopNotifications,
   hasNotificationSound,
   playNotificationSound,
-  setUnreadThreadBadge,
+  setNotificationBadge,
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
@@ -80,7 +80,7 @@ export function startThreadNotifications(
   ) => {
     pending.get(notification.tag)?.notification.close();
     pending.set(notification.tag, { environmentId, threadId, notification });
-    setUnreadThreadBadge(pending.size);
+    setNotificationBadge(pending.size);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
   const openToasts = new Map<string, Array<ToastId>>();
@@ -122,12 +122,12 @@ export function startThreadNotifications(
       entry.notification.close();
       pending.delete(tag);
     }
-    if (count !== pending.size) setUnreadThreadBadge(pending.size);
+    if (count !== pending.size) setNotificationBadge(pending.size);
   };
   const clearPending = () => {
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
-    setUnreadThreadBadge(0);
+    setNotificationBadge(0);
   };
 
   const present = (
@@ -385,7 +385,7 @@ export function startThreadNotifications(
       entry.notification.close();
       pending.delete(tag);
     }
-    if (count !== pending.size) setUnreadThreadBadge(pending.size);
+    if (count !== pending.size) setNotificationBadge(pending.size);
   };
 
   // Listeners that only exist for some notification modes, rebuilt when the mode changes.

@@ -22,8 +22,8 @@ import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
+import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
-import { ThreadFactorySection } from "../factory/ThreadFactorySection";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -294,10 +294,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           automations:
             density === "full" && !props.draftId && visible.automations ? (
-              <ThreadAutomationsPanel
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-              />
+              <>
+                <ThreadAutomationsPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+                <WorkflowRunsAbout
+                  environmentId={props.environmentId}
+                  item={{ subject: props.threadId }}
+                />
+              </>
             ) : null,
           relationships:
             density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
@@ -307,10 +313,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 showLineage={visible.lineage}
                 showSideChats={visible.sideChats}
               />
-            ) : null,
-          factory:
-            density === "full" && !props.draftId && visible.lineage ? (
-              <ThreadFactorySection environmentId={props.environmentId} threadId={props.threadId} />
             ) : null,
           tasks:
             visible.tasks && props.taskList ? (

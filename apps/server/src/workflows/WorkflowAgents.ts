@@ -34,8 +34,6 @@ export interface AgentLaunch {
   readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
   readonly runtimeMode?: RuntimeMode | undefined;
   readonly interactionMode?: ProviderInteractionMode | undefined;
-  /** Only read: T3 refuses the thread's writes, and its provider runs read-only where it can. */
-  readonly readOnly?: true | undefined;
 }
 
 export const AgentTurn = Schema.Struct({
@@ -63,10 +61,15 @@ export const AgentResult = Schema.Struct({
 });
 export type AgentResult = typeof AgentResult.Type;
 
+export interface PersonWait {
+  readonly open: boolean;
+  readonly waitedMs: number;
+}
+
 /** What a continued thread says to options that only shape a new one. */
 export const launchOnContinue = new WorkflowAgentError({
   reason:
-    "`workspace`, `runtimeMode`, `interactionMode` and `readOnly` shape a new thread. A continued `thread` keeps how it started.",
+    "`workspace`, `runtimeMode` and `interactionMode` shape a new thread. A continued `thread` keeps how it started.",
 });
 
 /** A project named by its folder instead of its id. */
@@ -94,6 +97,11 @@ export class WorkflowAgents extends Context.Service<
       readonly thread: string | undefined;
       /** An issue the thread is about, which it is linked to. */
       readonly issue?: IssueAddress | undefined;
+      /**
+       * A chat on this server the new thread works for, as its delegated task: it shows under
+       * that chat, and its questions wake it. Ignored when the chat is gone or in another project.
+       */
+      readonly parent?: string | undefined;
       /** How a new thread starts. Refused with `thread`, which keeps how it started. */
       readonly launch?: AgentLaunch | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
@@ -107,6 +115,29 @@ export class WorkflowAgents extends Context.Service<
       turn: AgentTurn,
       options?: { readonly quiet?: Duration.Duration | undefined },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
+    /**
+     * How long the thread has waited on a person since `sinceMillis`, for its questions and
+     * approvals, and whether one is open now. A step's time limit leaves that time out. Without
+     * it, a step's time runs on while a person has not answered.
+     */
+    readonly personWait?: (
+      thread: { readonly threadId: string; readonly environment?: string | undefined },
+      sinceMillis: number,
+    ) => Effect.Effect<PersonWait, WorkflowAgentError>;
+    /**
+     * Settle the thread once its run has ended, however it ended. Fails while its turn is still
+     * stopping, so the engine tries again; `attempt` names this try, never reused after a refusal.
+     * A thread someone has pinned, or taken further than `turnId`, the run's last turn on it, is
+     * theirs now and is left alone.
+     */
+    readonly settle?: (
+      thread: {
+        readonly threadId: string;
+        readonly environment?: string | undefined;
+        readonly turnId?: string | undefined;
+      },
+      attempt: string,
+    ) => Effect.Effect<void, WorkflowAgentError>;
     /**
      * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
      * to stop: the turn had already ended.

@@ -111,10 +111,14 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
+    case "delegated_task.request": {
+      // Only the server delegates a workflow run's step, which may join a parent's ended turn.
+      const { workflowRun: _workflowRun, outputSchema: _outputSchema, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
     case "message.dispatch":
     case "thread.fork":
     case "thread.merge_back":
-    case "delegated_task.request":
       return { ...command, ...provenance };
     default:
       return command;
@@ -1909,6 +1913,7 @@ const make = Effect.gen(function* () {
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
         task.origin === "app_owned" &&
+        task.workflowOwned !== true &&
         task.childThreadId !== null &&
         isOrchestrationV2WorkActive(task.status)
           ? [task.childThreadId]
@@ -1917,7 +1922,8 @@ const make = Effect.gen(function* () {
     );
     const stoppedChildThreadIds = new Set<ThreadId>();
     for (const task of subagents) {
-      if (task.origin !== "app_owned") continue;
+      // A workflow run's step lives as long as its run, not its parent's turn.
+      if (task.origin !== "app_owned" || task.workflowOwned === true) continue;
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.

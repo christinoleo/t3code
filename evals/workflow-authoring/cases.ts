@@ -267,4 +267,41 @@ export const cases: ReadonlyArray<Case> = [
       },
     ],
   },
+  {
+    id: "run-about-a-chat",
+    source:
+      "A chat owns the runs about it: their agents run as its delegated tasks, so a question one asks wakes that chat.",
+    task: [
+      "Write a workflow named `chat-research`, started by hand with the payload `{ threadId: string, topic: string }`, where `threadId` is the chat that asked for it.",
+      "An agent in the project with id `proj-1` researches the topic and answers in plain text. If it has a question, the chat that asked for the research must be the one woken to answer it.",
+      "The run returns the agent's answer.",
+    ].join("\n"),
+    scenarios: [
+      {
+        name: "the agent works for the chat",
+        agent: () => ({ reply: "Done." }),
+        check: Effect.fn(function* (world) {
+          if (defined(world, "chat-research") === undefined) return missing("chat-research");
+          const done = yield* world.server(
+            Effect.fn(function* (workflows) {
+              const { runId } = yield* workflows.start(
+                "chat-research",
+                { threadId: "chat-1", topic: "queues" },
+                { idempotencyKey: "r" },
+              );
+              return yield* world.reaches(workflows, runId, "completed", "paused");
+            }),
+          );
+          const problems: Array<string> = [];
+          if (Option.isNone(done) || done.value.status !== "completed") {
+            problems.push("It did not complete.");
+          }
+          if (world.turns[0]?.parent !== "chat-1") {
+            problems.push("Its agent was not started for the chat: the run is not about it.");
+          }
+          return problems;
+        }),
+      },
+    ],
+  },
 ];

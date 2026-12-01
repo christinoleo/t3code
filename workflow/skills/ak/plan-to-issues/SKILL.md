@@ -46,7 +46,7 @@ Extract from the plan:
 
 Build a dependency graph, not just a linear chain.
 
-The issues use the same shape as the `to-tickets` skill, so a maestro daemon and
+The issues use the same shape as the `to-tickets` skill, so `bcheck` and
 the Matt Pocock skills read them alike: tasks are native sub-issues of the epic, blocking uses
 GitHub's native issue dependencies, and readiness is the `ready-for-agent` triage label. The
 `--parent` and `--blocked-by` flags need `gh` 2.94 or later. On an older `gh`, use the REST
@@ -79,19 +79,16 @@ gh issue create --title "[Phase title]" --label task --parent <epic-id> \
 - If a phase has sub-steps, include them as a checklist in the body
 - Capture each created issue number from the output
 
-After every task and blocking edge exists, add the readiness label to each: `gh issue edit <id> --add-label ready-for-agent`. Labelling at creation lets a dispatcher claim a task before its blockers are linked.
+After every task and blocking edge exists, add the readiness label to each: `gh issue edit <id> --add-label ready-for-agent`. Labelling at creation lets an agent claim a task before its blockers are linked.
 
 `ready-for-agent` goes on blocked tasks too. It says the task is specified well enough for an
 agent. Whether it can start yet comes from its blockers, which GitHub tracks, so no label
 changes when a blocker closes.
 
 Tasks a person has to do by hand, such as issuing a real invite or clicking through a vendor's
-dashboard, get `ready-for-human` instead of `ready-for-agent`, whether blocked or not. A
-maestro daemon never claims or requeues them.
+dashboard, get `ready-for-human` instead of `ready-for-agent`, whether blocked or not.
 
 ## Step 5: report
-
-If a `maestro <owner/repo>` thread exists (`t3_thread_list` with `titleContains`), send it `dispatch now` with `t3_thread_send`, so a paused maestro picks the new issues up.
 
 Output a clear summary:
 
@@ -123,4 +120,4 @@ Run `gh issue list --label ready-for-agent --state open --search "-is:blocked -l
 - If the plan has no clear phases (just a wall of text), break it into logical chunks and
   confirm the breakdown with the user before creating issues
 
-**Related:** It follows `replan`. After it, offer `maestro` for parallel work or `bcheck` for one issue now. Ask before switching skills.
+**Related:** It follows `replan`. After it, offer `bcheck` for one issue now. Ask before switching skills.

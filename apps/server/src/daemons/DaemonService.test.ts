@@ -88,7 +88,7 @@ const restartDelay = ({ status }: Daemon) =>
   DateTime.toEpochMillis(DateTime.makeUnsafe(status.nextAttemptAt!)) -
   DateTime.toEpochMillis(DateTime.makeUnsafe(status.lastExitAt!));
 
-const definition = { name: "maestro", command: "./queue.sh --loop .", cwd: "/tmp" };
+const definition = { name: "watcher", command: "vp run dev", cwd: "/tmp" };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("DaemonService", (it) => {
   it.effect("starts enabled daemons at boot and leaves disabled ones stopped", () =>

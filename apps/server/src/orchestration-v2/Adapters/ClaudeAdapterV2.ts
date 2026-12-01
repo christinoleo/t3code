@@ -781,8 +781,7 @@ export interface ClaudeAgentSdkQueryPresetTools {
 }
 export type ClaudeAgentSdkQueryTools = ClaudeAgentSdkQueryToolList | ClaudeAgentSdkQueryPresetTools;
 
-// Skill only loads instructions: a tool the skill names stays unavailable, here and in subagents.
-export const CLAUDE_READ_ONLY_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "Skill"] as const;
+export const CLAUDE_READ_ONLY_ALLOWED_TOOLS = ["Read", "Glob", "Grep"] as const;
 
 function claudeAgentSdkQueryToolsForSdk(
   tools: ClaudeAgentSdkQueryTools,
@@ -2929,9 +2928,6 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__html_render",
   "mcp__t3-code__send_to_user",
   "mcp__t3-code__t3_submit_output",
-  "mcp__t3-code__list_issues",
-  "mcp__t3-code__read_issue",
-  "mcp__t3-code__list_thread_issues",
 ];
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.

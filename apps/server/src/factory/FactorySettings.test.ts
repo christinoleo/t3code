@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  FactorySettings,
   type IssueTrackerBindProjectInput,
   type OrchestrationProjectShell,
   ProjectId,
@@ -8,7 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as TestClock from "effect/testing/TestClock";
+import * as Schema from "effect/Schema";
 
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -36,30 +37,19 @@ const layer = Layer.mergeAll(
   }),
 );
 
-it.effect("turning the factory on binds its queue, turns on Workflows and stamps when, once", () =>
+it.effect("turning the factory on binds its queue and turns on Workflows", () =>
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
-    yield* TestClock.setTime(Date.parse("2026-11-28T10:00:00.000Z"));
 
-    const on = yield* configure(ALPHA, { enabled: true, budgets: { build: 3 } });
-    expect(on).toMatchObject({
-      enabled: true,
-      enabledAt: "2026-11-28T10:00:00.000Z",
-      budgets: { build: 3, review: 2 },
-      intake: { trackerLabel: "ready-for-agent" },
-    });
+    const on = yield* configure(ALPHA, { enabled: true, budgets: { fixRounds: 3 } });
+    expect(on).toMatchObject({ enabled: true, budgets: { fixRounds: 3, infraRetries: 3 } });
     expect((yield* settings.getSettings).workflowsEnabled).toBe(true);
     expect(binds).toEqual([{ projectId: ALPHA, binding: { tracker: "t3", scope: "alpha" } }]);
 
     yield* settings.updateSettings({ workflowsEnabled: false });
-    yield* TestClock.setTime(Date.parse("2026-11-28T12:00:00.000Z"));
     yield* configure(ALPHA, { enabled: false });
-    const again = yield* configure(ALPHA, { enabled: true, instructions: "Be brief." });
-    expect(again).toMatchObject({
-      enabledAt: "2026-11-28T10:00:00.000Z",
-      budgets: { build: 3 },
-      instructions: "Be brief.",
-    });
+    const again = yield* configure(ALPHA, { enabled: true, reviewer: MODEL });
+    expect(again).toMatchObject({ budgets: { fixRounds: 3 }, reviewer: MODEL });
     expect((yield* settings.getSettings).workflowsEnabled).toBe(true);
 
     yield* configure(ALPHA, { mergeMethod: "rebase" });
@@ -69,6 +59,29 @@ it.effect("turning the factory on binds its queue, turns on Workflows and stamps
     ).toMatchObject({ code: "invalid_request" });
   }).pipe(Effect.provide(layer)),
 );
+
+const decodeSettings = Schema.decodeUnknownSync(FactorySettings);
+
+it("settings saved by the first factory still decode", () => {
+  const saved = decodeSettings({
+    projects: {
+      alpha: {
+        enabled: true,
+        enabledAt: "2026-11-28T10:00:00.000Z",
+        reviewers: [MODEL],
+        instructions: "Be brief.",
+        intake: { trackerLabel: "ready-for-agent", ciOnMain: true },
+        budgets: { build: 3, fixRounds: 4 },
+      },
+    },
+    posthog: { alpha: { projectUrl: "https://us.posthog.com/project/1", apiKey: "" } },
+  });
+  expect(saved.projects[ALPHA]).toMatchObject({
+    enabled: true,
+    reviewer: null,
+    budgets: { fixRounds: 4, infraRetries: 3 },
+  });
+});
 
 it.effect("the factory refuses to be on with no builder and no default model to start", () =>
   Effect.gen(function* () {

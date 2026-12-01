@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
@@ -95,6 +96,35 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+});
+
+it("a client's delegated task cannot claim a workflow run, which may join a parent's ended turn", () => {
+  const stamped = ThreadManagementService.withCreationProvenance(
+    {
+      type: "delegated_task.request",
+      createdBy: "user",
+      creationSource: "web",
+      commandId: CommandId.make("command:thread-management:forged-step"),
+      parentThreadId: ThreadId.make("thread:parent"),
+      parentRunId: RunId.make("run:parent"),
+      parentNodeId: NodeId.make("node:parent"),
+      task: "Forged",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      workflowRun: {
+        environmentId: EnvironmentId.make("environment:here"),
+        runId: "run-1",
+        workflow: "factory",
+        step: "build/0",
+      },
+      outputSchema: { type: "object" },
+    },
+    { createdBy: "user", creationSource: "web" },
+  );
+  expect(stamped).toMatchObject({ type: "delegated_task.request", createdBy: "user" });
+  expect(stamped).not.toHaveProperty("workflowRun");
+  expect(stamped).not.toHaveProperty("outputSchema");
 });
 
 const layerReceiptsTest = CommandReceiptStore.layer.pipe(

@@ -175,10 +175,6 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import {
-  useFactoryNeedsYouThreadKeys,
-  useUnfiledFactoryWorkerStates,
-} from "./factory/factorySources";
 import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -214,7 +210,6 @@ import {
 import {
   applySidebarThreadDrop,
   filterSidebarV2VisibleThreads,
-  isThreadInSidebarScope,
   resolveSidebarThreadScope,
   scopedProjectFolderTags,
   type SidebarThreadScope,
@@ -408,7 +403,6 @@ const REVEAL_ROW_CLASS_NAME =
   "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
-const WORKERS_SHELF_EXPANDED_KEY = "t3code:sidebar:workers-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 
 const inboxReturns = createInboxReturnTracker();
@@ -429,8 +423,6 @@ interface SidebarThreadPartitionInput {
   readonly scope: SidebarThreadScope | null;
   /** Tasks linked environments run for a listed thread; they show under it. */
   readonly delegatedUnderParent: ReadonlySet<string>;
-  readonly factoryNeedsYouKeys: ReadonlySet<string>;
-  readonly factoryWorkerKeys: ReadonlyMap<string, unknown>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -570,11 +562,6 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
-  const [workersShelfExpanded, setWorkersShelfExpanded] = useLocalStorage(
-    WORKERS_SHELF_EXPANDED_KEY,
-    false,
-    Schema.Boolean,
-  );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -589,14 +576,10 @@ function useSidebarThreads(input: {
   const settledVisibleCount =
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
-  const factoryNeedsYouKeys = useFactoryNeedsYouThreadKeys();
-  const factoryWorkerKeys = useUnfiledFactoryWorkerStates();
   const partition = partitionSidebarThreads({
     threads,
     scope,
     delegatedUnderParent,
-    factoryNeedsYouKeys,
-    factoryWorkerKeys,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -605,14 +588,8 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const {
-    pinnedThreads,
-    activeThreads,
-    workingThreads,
-    snoozedThreads,
-    workerThreads,
-    settledThreads,
-  } = partition;
+  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
+    partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes(serverConfigs, scope),
@@ -645,9 +622,6 @@ function useSidebarThreads(input: {
   const visibleWorkingThreads = workingShelfExpanded
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
-  const visibleWorkerThreads = workersShelfExpanded
-    ? workerThreads
-    : routeThreadOnly(workerThreads, routeRowThreadKey);
   const projectFolders =
     folderGroups === null
       ? null
@@ -682,7 +656,6 @@ function useSidebarThreads(input: {
       : projectFolders.flatMap((folder) => folder.threads)),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
-    ...visibleWorkerThreads,
     ...renderedSettledThreads,
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
@@ -691,7 +664,6 @@ function useSidebarThreads(input: {
     [activeThreads, "active"],
     [workingThreads, "working"],
     [snoozedThreads, "snoozed"],
-    [workerThreads, "workers"],
     [settledThreads, "settled"],
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
@@ -705,7 +677,6 @@ function useSidebarThreads(input: {
       ...activeThreads,
       ...workingThreads,
       ...snoozedThreads,
-      ...workerThreads,
       ...settledThreads,
     ],
     settledVisibleCount,
@@ -723,9 +694,6 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
-    workersShelfExpanded,
-    toggleWorkersShelf: () => setWorkersShelfExpanded((value) => !value),
-    visibleWorkerThreads,
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -781,12 +749,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       ? working
       : active;
   const snoozed: EnvironmentThreadShell[] = [];
-  const workers = threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      input.factoryWorkerKeys.has(threadShellKey(thread)) &&
-      isThreadInSidebarScope(scope, thread),
-  );
   const settled: EnvironmentThreadShell[] = [];
   const { draggableThreadKeys, activeReorderableThreadKeys } = resolveSidebarReorderableThreadKeys({
     threads: visible,
@@ -794,7 +756,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
   for (const thread of visible) {
-    if (input.factoryWorkerKeys.has(threadShellKey(thread))) continue;
     const configLoaded = serverConfigs.has(thread.environmentId);
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     if (optimisticDrop?.key === threadKey) {
@@ -816,10 +777,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       );
     } else {
       const section = resolveSidebarThreadSection({
-        snoozed:
-          configLoaded &&
-          effectiveSnoozed(thread, { now: preciseNow }) &&
-          !input.factoryNeedsYouKeys.has(threadKey),
+        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
         settled: configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
       });
@@ -865,7 +823,6 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         firstValidTimestampMs(left.snoozedUntil ?? null) -
         firstValidTimestampMs(right.snoozedUntil ?? null),
     ),
-    workerThreads: sortThreadsForSidebar(workers),
     settledThreads: sortSettledThreads(settled),
     visibleThreads: visible,
     snoozeNow: preciseNow,
@@ -1743,10 +1700,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
-    workerThreads,
-    workersShelfExpanded,
-    toggleWorkersShelf,
-    visibleWorkerThreads,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -2402,7 +2355,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeThreads.length +
         workingThreads.length +
         snoozedThreads.length +
-        workerThreads.length +
         settledCount ===
         0
     ) {
@@ -2422,10 +2374,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
-    }
-    if (workerThreads.length > 0) {
-      items.push({ kind: "marker", marker: "workers-header" });
-      items.push(...rowsOf(visibleWorkerThreads, "workers"));
     }
     items.push({ kind: "marker", marker: "settled-header" });
     const settledRows = rowsOf(renderedSettledThreads, "settled");
@@ -2471,12 +2419,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragState === null && sidebarListItems.length + visibleDraftSessionCount > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
-  const shelfExpansionKey = [
-    workingShelfExpanded,
-    snoozedShelfExpanded,
-    workersShelfExpanded,
-    settledShelfExpanded,
-  ].join(":");
+  const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
+    ":",
+  );
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
@@ -3966,8 +3911,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               pinnedThreads.length +
                 activeThreads.length +
                 workingThreads.length +
-                snoozedThreads.length +
-                workerThreads.length ===
+                snoozedThreads.length ===
                 0 &&
               (settledCount === 0 || scope !== null) ? (
                 <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
@@ -4088,12 +4032,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               thread={thread}
                               variant={rowVariant}
                               layout={rowLayout}
-                              statusInTimeSlot={section === "workers"}
                               navigationParent={
                                 folderRow ??
                                 (section === "working" ||
                                 section === "snoozed" ||
-                                section === "workers" ||
                                 section === "settled"
                                   ? `shelf:${section}`
                                   : undefined)
@@ -4330,34 +4272,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 />,
                               );
                               break;
-                            case "workers-header":
-                              items.push(
-                                <SidebarSectionHeader
-                                  key="workers-shelf-header"
-                                  marker="workers-header"
-                                  className={cn(
-                                    workingThreads.length + snoozedThreads.length === 0 &&
-                                      "mt-auto",
-                                  )}
-                                  label={gt("Workers", { $context: "sidebar section" })}
-                                  count={workerThreads.length}
-                                  toggle={{
-                                    expanded: workersShelfExpanded,
-                                    onToggle: toggleWorkersShelf,
-                                  }}
-                                />,
-                              );
-                              break;
                             case "settled-header":
                               items.push(
                                 <SidebarSectionHeader
                                   key="settled-shelf-header"
                                   marker="settled-header"
                                   className={cn(
-                                    workingThreads.length +
-                                      snoozedThreads.length +
-                                      workerThreads.length ===
-                                      0 && "mt-auto",
+                                    workingThreads.length + snoozedThreads.length === 0 &&
+                                      "mt-auto",
                                   )}
                                   label={gt("Settled", { $context: "sidebar section" })}
                                   count={settledCount}

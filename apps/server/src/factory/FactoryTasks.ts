@@ -6,6 +6,9 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -14,19 +17,14 @@ import {
   TaskKind,
   TaskState,
   TASK_TRACKER_KIND,
-  Decision,
-  IssueRef,
   type EnvironmentId,
 } from "@t3tools/contracts";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { Actor, DISPATCHED_KINDS, isOpen, OPEN_STATES, refusal, revives } from "./taskModel.ts";
+import { Actor, isOpen, OPEN_STATES, refusal, revives } from "./taskModel.ts";
 
 export const TaskId = Schema.Int.pipe(Schema.brand("TaskId"));
 export type TaskId = typeof TaskId.Type;
-
-export const ExternalIssue = Schema.Struct({ ref: IssueRef, url: Schema.String });
-export type ExternalIssue = typeof ExternalIssue.Type;
 
 export interface Task {
   readonly id: TaskId;
@@ -43,52 +41,20 @@ export interface Task {
   /** Free labels; the kind and `blocked` labels are added on read. */
   readonly labels: ReadonlyArray<string>;
   readonly parent: TaskId | null;
-  /** An open task blocks it, or it is an integration parent with no children or an open one. */
+  /** An open task blocks it. */
   readonly blocked: boolean;
-  readonly external: ExternalIssue | null;
   readonly author: Actor;
   readonly commentCount: number;
   readonly url: string;
-  /** Every write bumps it; the mirror pushes what is past its last mirrored revision. */
-  readonly revision: number;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly closedAt: string | null;
 }
 
-export const AttemptVersion = Schema.Struct({
-  server: Schema.NullOr(Schema.String),
-  skills: Schema.NullOr(Schema.String),
-});
-export type AttemptVersion = typeof AttemptVersion.Type;
-
 const entryFields = { id: Schema.String, at: Schema.String, by: Actor };
-/** Append-only. */
+/** Append-only. Rows of the entry types the first factory wrote are left unread. */
 export const TaskEntry = Schema.Union([
   Schema.Struct({ type: Schema.Literal("comment"), ...entryFields, body: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("decision"), ...entryFields, decision: Decision }),
-  Schema.Struct({
-    type: Schema.Literal("attempt"),
-    ...entryFields,
-    phase: Schema.Literals([
-      "build",
-      "fix",
-      "review",
-      "final-review",
-      "research",
-      "session",
-      "triage",
-      "verify",
-    ]),
-    thread: Schema.NullOr(
-      Schema.Struct({ threadId: Schema.String, environmentId: Schema.NullOr(Schema.String) }),
-    ),
-    outcome: Schema.Literals(["succeeded", "failed", "needs-you"]),
-    failure: Schema.NullOr(Schema.Literals(["infra", "agent"])),
-    detail: Schema.String,
-    startedAt: Schema.optional(Schema.String),
-    version: Schema.optional(AttemptVersion),
-  }),
   Schema.Struct({
     type: Schema.Literal("state"),
     ...entryFields,
@@ -100,9 +66,12 @@ export const TaskEntry = Schema.Union([
 export type TaskEntry = typeof TaskEntry.Type;
 const decodeEntry = Schema.decodeUnknownSync(TaskEntry);
 
-export type Phase = Extract<TaskEntry, { type: "attempt" }>["phase"];
-export type AttemptRecord = Required<Omit<Extract<TaskEntry, { type: "attempt" }>, "id" | "at">>;
-export type DecisionRecord = Omit<Extract<TaskEntry, { type: "decision" }>, "id" | "at">;
+const READ_ENTRY_TYPES = ["comment", "state"] as const;
+
+export interface TaskChange {
+  readonly task: Task;
+  readonly by: Actor;
+}
 
 export interface TaskDraft {
   readonly scope: string;
@@ -112,7 +81,6 @@ export interface TaskDraft {
   readonly labels?: ReadonlyArray<string> | undefined;
   readonly parent?: TaskId | undefined;
   readonly blockedBy?: ReadonlyArray<TaskId> | undefined;
-  readonly external?: ExternalIssue | undefined;
 }
 
 /**
@@ -208,21 +176,6 @@ export class FactoryTasks extends Context.Service<
       TaskStoreError
     >;
     readonly relations: (id: TaskId) => Effect.Effect<TaskRelations, TaskError>;
-    /**
-     * Every agent thread with work it filed, oldest first: its open tasks, the ones closed in the
-     * last week, and the rest of any tree still open. A task counts as filed by the topmost agent
-     * above it, so an epic's children group at the thread that filed the epic. Last, under a null
-     * thread, the open tasks past Ready that no agent filed.
-     */
-    readonly bySource: Effect.Effect<
-      ReadonlyArray<{
-        readonly threadId: string | null;
-        /** Unset is this machine. */
-        readonly environmentId: string | undefined;
-        readonly tasks: ReadonlyArray<Task>;
-      }>,
-      TaskStoreError
-    >;
     readonly update: (id: TaskId, patch: TaskPatch, by: Actor) => Effect.Effect<Task, TaskError>;
     readonly comment: (id: TaskId, body: string, by: Actor) => Effect.Effect<TaskEntry, TaskError>;
     /** The lifecycle's only gate: refuses a move the table forbids for this actor. */
@@ -234,22 +187,10 @@ export class FactoryTasks extends Context.Service<
       reason?: string,
       generation?: number,
     ) => Effect.Effect<Task, TaskTransitionError | TaskNotFoundError | TaskStoreError>;
-    readonly record: (
-      id: TaskId,
-      entry: AttemptRecord | DecisionRecord,
-    ) => Effect.Effect<void, TaskNotFoundError | TaskStoreError>;
-    /** The frontier: ready, unblocked tasks of a dispatched kind in one scope, oldest first. */
+    /** Each task as it is filed, edited or moves from now on, and who did it. */
+    readonly subscribeChanges: Effect.Effect<Stream.Stream<TaskChange>, never, Scope.Scope>;
+    /** The frontier: Ready, unblocked build tasks in one scope, oldest first. */
     readonly dispatchable: (scope: string) => Effect.Effect<ReadonlyArray<Task>, TaskStoreError>;
-    readonly unmirrored: (
-      scope: string,
-    ) => Effect.Effect<
-      ReadonlyArray<Task & { readonly newEntries: ReadonlyArray<TaskEntry> }>,
-      TaskStoreError
-    >;
-    readonly markMirrored: (
-      id: TaskId,
-      upTo: { readonly revision: number } | { readonly entryId: string },
-    ) => Effect.Effect<void, TaskStoreError>;
   }
 >()("t3/factory/FactoryTasks") {}
 
@@ -268,9 +209,7 @@ const TaskRow = Schema.Struct({
   body: Schema.String,
   labels_json: Schema.fromJsonString(Schema.Array(Schema.String)),
   parent_id: Schema.NullOr(TaskId),
-  external_json: Schema.NullOr(Schema.fromJsonString(ExternalIssue)),
   author_json: ActorJson,
-  revision: Schema.Int,
   created_at: Schema.String,
   updated_at: Schema.String,
   closed_at: Schema.NullOr(Schema.String),
@@ -278,22 +217,6 @@ const TaskRow = Schema.Struct({
   comment_count: Schema.Int,
 });
 const decodeTaskRow = Schema.decodeUnknownSync(TaskRow);
-
-type Source = { readonly threadId: string; readonly environmentId: string | undefined };
-const sourceKey = (source: Source) =>
-  JSON.stringify([source.environmentId ?? null, source.threadId]);
-const decodeChainRow = Schema.decodeUnknownSync(
-  Schema.Struct({
-    id: Schema.Int,
-    parent_id: Schema.NullOr(TaskId),
-    state: TaskState,
-    author_json: ActorJson,
-    closed_at: Schema.NullOr(Schema.String),
-  }),
-);
-const CLOSED_TASK_VISIBLE_DAYS = 7;
-const encodeExternal = Schema.encodeSync(Schema.fromJsonString(ExternalIssue));
-const NEVER_MIRRORED = -1;
 
 const EntryRow = Schema.Struct({
   id: Schema.Int,
@@ -334,6 +257,9 @@ export const shownLabels = (task: Task) => [
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const changed = yield* PubSub.unbounded<TaskChange>();
+  const announce = (by: Actor) => (task: Task) =>
+    Effect.as(PubSub.publish(changed, { task, by }), task);
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const now = Effect.map(DateTime.now, DateTime.formatIso);
   const failed =
@@ -355,11 +281,9 @@ const make = Effect.gen(function* () {
       labels: decoded.labels_json,
       parent: decoded.parent_id,
       blocked: decoded.blocked !== 0,
-      external: decoded.external_json,
       author: decoded.author_json,
       commentCount: decoded.comment_count,
       url: taskUrl(environmentId, decoded.scope, decoded.number),
-      revision: decoded.revision,
       createdAt: decoded.created_at,
       updatedAt: decoded.updated_at,
       closedAt: decoded.closed_at,
@@ -378,22 +302,12 @@ const make = Effect.gen(function* () {
   };
 
   const selectTasks = sql`
-    SELECT t.*, (EXISTS (
+    SELECT t.*, EXISTS (
       SELECT 1 FROM factory_task_edges e JOIN factory_tasks b ON b.id = e.blocker_id
       WHERE e.task_id = t.id AND b.state IN ${sql.in(OPEN_STATES)}
-    ) OR (
-      t.state IN ${sql.in(OPEN_STATES)}
-      AND EXISTS (SELECT 1 FROM json_each(t.labels_json) WHERE value = ${TASK_LABEL.integration})
-      AND (
-        NOT EXISTS (SELECT 1 FROM factory_tasks c WHERE c.parent_id = t.id)
-        OR EXISTS (
-          SELECT 1 FROM factory_tasks c
-          WHERE c.parent_id = t.id AND c.state IN ${sql.in(OPEN_STATES)}
-        )
-      )
-    )) AS blocked, (
+    ) AS blocked, (
       SELECT COUNT(*) FROM factory_task_entries c
-      WHERE c.task_id = t.id AND c.type IN ('comment', 'decision')
+      WHERE c.task_id = t.id AND c.type = 'comment'
     ) AS comment_count
     FROM factory_tasks t
   `;
@@ -427,7 +341,7 @@ const make = Effect.gen(function* () {
     `.pipe(Effect.map((rows) => rows[0]!.id));
 
   const touch = (id: TaskId, at: string) =>
-    sql`UPDATE factory_tasks SET revision = revision + 1, updated_at = ${at} WHERE id = ${id}`;
+    sql`UPDATE factory_tasks SET updated_at = ${at} WHERE id = ${id}`;
 
   const appendEntry = (
     operation: string,
@@ -493,33 +407,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  /**
-   * Refuses a write after which the task waits on itself, counting an integration parent's wait
-   * on its children, which no blocker edge records.
-   */
-  const refuseWaitLoop = Effect.fn("FactoryTasks.refuseWaitLoop")(function* (id: TaskId) {
-    const loops = yield* sql`
-      WITH RECURSIVE waits(id) AS (
-        SELECT blocker_id FROM factory_task_edges WHERE task_id = ${id} AND blocker_id IS NOT NULL
-        UNION SELECT c.id FROM factory_tasks c JOIN factory_tasks p ON c.parent_id = p.id
-          WHERE p.id = ${id}
-            AND EXISTS (SELECT 1 FROM json_each(p.labels_json) WHERE value = ${TASK_LABEL.integration})
-        UNION SELECT e.blocker_id FROM factory_task_edges e JOIN waits w ON e.task_id = w.id
-          WHERE e.blocker_id IS NOT NULL
-        UNION SELECT c.id FROM factory_tasks c JOIN waits w ON c.parent_id = w.id
-          JOIN factory_tasks p ON p.id = w.id
-          WHERE EXISTS (SELECT 1 FROM json_each(p.labels_json) WHERE value = ${TASK_LABEL.integration})
-      )
-      SELECT 1 FROM waits WHERE id = ${id}
-    `.pipe(failed("update"));
-    if (loops.length > 0) {
-      return yield* new TaskInvalidError({
-        detail:
-          "This would make the task wait on itself: an integration epic waits on its children, so none of them can be blocked by it.",
-      });
-    }
-  });
-
   /** Refuses a blocker that is the task itself or waits on it: neither could ever start. */
   const setBlockers = Effect.fn("FactoryTasks.setBlockers")(function* (
     id: TaskId,
@@ -576,88 +463,6 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const sourceOf = (
-    withAncestors: ReadonlyMap<number, Pick<Task, "parent" | "author">>,
-    id: number,
-  ) => {
-    let source: Source | null = null;
-    for (
-      let at = withAncestors.get(id);
-      at !== undefined;
-      at = at.parent === null ? undefined : withAncestors.get(at.parent)
-    ) {
-      if (at.author.kind === "agent")
-        source = { threadId: at.author.threadId, environmentId: at.author.environmentId };
-    }
-    return source;
-  };
-
-  const bySource: FactoryTasks["Service"]["bySource"] = Effect.gen(function* () {
-    const since = DateTime.formatIso(
-      DateTime.subtract(yield* DateTime.now, { days: CLOSED_TASK_VISIBLE_DAYS }),
-    );
-    const chains = (yield* sql`
-      WITH RECURSIVE up(id) AS (
-        SELECT id FROM factory_tasks WHERE state IN ${sql.in(OPEN_STATES)} OR closed_at >= ${since}
-        UNION SELECT t.parent_id FROM factory_tasks t JOIN up ON t.id = up.id
-        WHERE t.parent_id IS NOT NULL
-      )
-      SELECT id, parent_id, state, author_json, closed_at FROM factory_tasks
-      WHERE id IN (SELECT id FROM up)
-    `.pipe(failed("bySource"))).map((row) => decodeChainRow(row));
-    const links = new Map(
-      chains.map((row) => [row.id as number, { parent: row.parent_id, author: row.author_json }]),
-    );
-    const rootOf = (id: number): number => {
-      const parent = links.get(id)?.parent ?? null;
-      return parent === null ? id : rootOf(parent);
-    };
-    const live = chains.filter((row) => isOpen(row.state) || (row.closed_at ?? "") >= since);
-    const ids = live.flatMap((row) =>
-      sourceOf(links, row.id) !== null || (isOpen(row.state) && row.state !== "ready")
-        ? [row.id]
-        : [],
-    );
-    const openRoots = [
-      ...new Set(
-        live
-          .filter((row) => isOpen(row.state) && sourceOf(links, row.id) !== null)
-          .map((row) => rootOf(row.id)),
-      ),
-    ];
-    if (ids.length === 0) return [];
-    const tree =
-      openRoots.length === 0
-        ? []
-        : (yield* sql<{ readonly id: number }>`
-            WITH RECURSIVE down(id) AS (
-              SELECT id FROM factory_tasks WHERE id IN ${sql.in(openRoots)}
-              UNION SELECT c.id FROM factory_tasks c JOIN down ON c.parent_id = down.id
-            )
-            SELECT id FROM down
-          `.pipe(failed("bySource"))).map((row) => row.id);
-    const found = (yield* sql`
-      ${selectTasks} WHERE t.id IN ${sql.in([...new Set([...ids, ...tree])])} ORDER BY t.id
-    `.pipe(failed("bySource"))).map(toTask);
-    for (const task of found) links.set(task.id, task);
-    const groups = new Map<string, Source & { tasks: Array<Task> }>();
-    const unfiled: Array<Task> = [];
-    for (const task of found) {
-      const source = sourceOf(links, task.id);
-      if (source === null) {
-        unfiled.push(task);
-        continue;
-      }
-      const key = sourceKey(source);
-      const group = groups.get(key) ?? { ...source, tasks: [] };
-      group.tasks.push(task);
-      groups.set(key, group);
-    }
-    const unfiledGroup =
-      unfiled.length === 0 ? [] : [{ threadId: null, environmentId: undefined, tasks: unfiled }];
-    return [...groups.values(), ...unfiledGroup];
-  });
-
   const create: FactoryTasks["Service"]["create"] = Effect.fn("FactoryTasks.create")(
     function* (draft, by) {
       const labels = yield* splitLabels(draft.labels ?? []);
@@ -673,22 +478,18 @@ const make = Effect.gen(function* () {
           const [row] = yield* sql<{ readonly id: number }>`
             INSERT INTO factory_tasks (
               scope, number, kind, state, title, body, labels_json, parent_id,
-              external_json, mirrored_revision, author_json, created_at, updated_at
+              author_json, created_at, updated_at
             ) VALUES (
               ${draft.scope}, ${next!.number}, ${kind}, 'ready', ${draft.title}, ${draft.body},
-              ${encodeJson(labels.free)}, ${draft.parent ?? null},
-              ${draft.external === undefined ? null : encodeExternal(draft.external)},
-              ${draft.external === undefined ? 0 : NEVER_MIRRORED}, ${encodeJson(by)},
-              ${at}, ${at}
+              ${encodeJson(labels.free)}, ${draft.parent ?? null}, ${encodeJson(by)}, ${at}, ${at}
             )
             RETURNING id
           `.pipe(failed("create"));
           const id = TaskId.make(row!.id);
           if (draft.blockedBy !== undefined) yield* setBlockers(id, draft.blockedBy);
-          yield* refuseWaitLoop(id);
           return yield* find(id);
         }),
-      );
+      ).pipe(Effect.flatMap(announce(by)));
     },
   );
 
@@ -704,7 +505,8 @@ const make = Effect.gen(function* () {
       const before = cursor === undefined ? Number.MAX_SAFE_INTEGER : Number(cursor);
       const rows = yield* sql`
         SELECT id, at, actor_json, type, payload_json FROM factory_task_entries
-        WHERE task_id = ${id} AND id < ${before} ORDER BY id DESC LIMIT ${TIMELINE_PAGE + 1}
+        WHERE task_id = ${id} AND id < ${before} AND type IN ${sql.in(READ_ENTRY_TYPES)}
+        ORDER BY id DESC LIMIT ${TIMELINE_PAGE + 1}
       `.pipe(failed("timeline"));
       const entries = rows.slice(0, TIMELINE_PAGE).map(toEntry).reverse();
       return {
@@ -744,7 +546,7 @@ const make = Effect.gen(function* () {
   });
 
   const update: FactoryTasks["Service"]["update"] = Effect.fn("FactoryTasks.update")(
-    function* (id, patch, _by) {
+    function* (id, patch, by) {
       const labels = patch.labels === undefined ? undefined : yield* splitLabels(patch.labels);
       const at = yield* now;
       return yield* locked(
@@ -761,11 +563,10 @@ const make = Effect.gen(function* () {
           `.pipe(failed("update"));
           if (patch.parent !== undefined) yield* setParent(id, patch.parent);
           if (patch.blockedBy !== undefined) yield* setBlockers(id, patch.blockedBy);
-          yield* refuseWaitLoop(id);
           yield* touch(id, at).pipe(failed("update"));
           return yield* find(id);
         }),
-      );
+      ).pipe(Effect.flatMap(announce(by)));
     },
   );
 
@@ -827,79 +628,32 @@ const make = Effect.gen(function* () {
           if (to === "dropped" && isOpen(task.state)) yield* unblockDependents(task, at, by);
           return yield* find(id);
         }),
-      );
-    },
-  );
-
-  const record: FactoryTasks["Service"]["record"] = Effect.fn("FactoryTasks.record")(
-    function* (id, entry) {
-      const { type, by, ...payload } = entry;
-      yield* appendEntry("record", id, by, type, payload);
+      ).pipe(Effect.flatMap(announce(by)));
     },
   );
 
   const dispatchable: FactoryTasks["Service"]["dispatchable"] = (scope) =>
     sql`
       SELECT * FROM (${selectTasks}) t
-      WHERE t.scope = ${scope} AND t.state = 'ready' AND NOT t.blocked
-        AND t.kind IN ${sql.in(DISPATCHED_KINDS)}
-        AND NOT EXISTS (SELECT 1 FROM json_each(t.labels_json) WHERE value = ${TASK_LABEL.approval})
+      WHERE t.scope = ${scope} AND t.state = 'ready' AND NOT t.blocked AND t.kind = 'build'
       ORDER BY t.id
     `.pipe(
       failed("dispatchable"),
       Effect.map((rows) => rows.map(toTask)),
     );
 
-  const unmirrored: FactoryTasks["Service"]["unmirrored"] = Effect.fn("FactoryTasks.unmirrored")(
-    function* (scope) {
-      const rows = yield* sql`
-        ${selectTasks} WHERE t.scope = ${scope} AND t.external_json IS NOT NULL
-          AND t.revision > t.mirrored_revision
-        ORDER BY t.id
-      `.pipe(failed("unmirrored"));
-      return yield* Effect.forEach(rows, (row) => {
-        const task = toTask(row);
-        return sql`
-          SELECT e.id, e.at, e.actor_json, e.type, e.payload_json FROM factory_task_entries e
-          JOIN factory_tasks t ON t.id = e.task_id
-          WHERE e.task_id = ${task.id} AND e.id > COALESCE(t.mirrored_entry_id, 0)
-          ORDER BY e.id
-        `.pipe(
-          failed("unmirrored"),
-          Effect.map((entries) => ({ ...task, newEntries: entries.map(toEntry) })),
-        );
-      });
-    },
-  );
-
-  const markMirrored: FactoryTasks["Service"]["markMirrored"] = (id, upTo) =>
-    ("revision" in upTo
-      ? sql`
-          UPDATE factory_tasks SET mirrored_revision = MAX(mirrored_revision, ${upTo.revision})
-          WHERE id = ${id}
-        `
-      : sql`
-          UPDATE factory_tasks
-          SET mirrored_entry_id = MAX(COALESCE(mirrored_entry_id, 0), ${Number(upTo.entryId)})
-          WHERE id = ${id}
-        `
-    ).pipe(failed("markMirrored"), Effect.asVoid);
-
   return FactoryTasks.of({
+    subscribeChanges: Effect.map(PubSub.subscribe(changed), Stream.fromSubscription),
     create,
     get: find,
     byKey,
     timeline,
     list,
     relations,
-    bySource: bySource.pipe(Effect.withSpan("FactoryTasks.bySource")),
     update,
     comment,
     transition,
-    record,
     dispatchable,
-    unmirrored,
-    markMirrored,
   });
 });
 

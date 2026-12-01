@@ -2,7 +2,6 @@ import {
   type MilestoneEvent,
   MilestoneId,
   type WorkflowCounts,
-  type WorkflowOpenQuestion,
   WorkflowRun,
   type WorkflowRunReference,
   WorkflowRunStatus,
@@ -80,6 +79,8 @@ export interface StepRow {
   readonly detail: string | null;
   readonly thread_id: string | null;
   readonly environment_id: string | null;
+  /** The step's latest turn on its thread. */
+  readonly turn_id: string | null;
   readonly result_json: string | null;
   readonly said: string | null;
   readonly started_at: string;
@@ -124,18 +125,6 @@ interface ReferenceRow {
 // Rows keep JSON as text. Everything stored was a JSON value when it was written.
 export const jsonText = (value: Schema.Json): string => JSON.stringify(value);
 export const jsonValue = (text: string): Schema.Json => JSON.parse(text) as Schema.Json;
-
-export type OpenQuestion = WorkflowOpenQuestion;
-
-export const questionTitle = (wait: Pick<WaitRow, "name" | "request_json">) => {
-  const request = wait.request_json === null ? null : jsonValue(wait.request_json);
-  const title =
-    request !== null && typeof request === "object" && !Array.isArray(request)
-      ? (request as { readonly title?: unknown }).title
-      : undefined;
-  return typeof title === "string" && title.trim() !== "" ? title : wait.name;
-};
-
 /** A `subject_json` as this store wrote it. */
 export const subjectOf = (text: string) => JSON.parse(text) as WorkflowRunSubject;
 
@@ -362,6 +351,8 @@ export class WorkflowStore extends Context.Service<
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
+    /** Runs that ended at or after `since`. */
+    readonly endedSince: (since: string) => Effect.Effect<ReadonlyArray<{ run_id: string }>>;
     readonly stepThread: (
       runId: string,
       name: string,
@@ -445,6 +436,8 @@ export class WorkflowStore extends Context.Service<
       readonly tag?: string | undefined;
       /** Runs about this: the subject's kind and key, or text that is its web address or key. */
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+      /** Runs that touched this, by its kind and key, whatever they are about. */
+      readonly touched?: { readonly kind: string; readonly key: string } | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
@@ -572,6 +565,14 @@ export const make = Effect.gen(function* () {
       ...news,
     } as WorkflowMilestone);
   });
+  const questionTitle = (wait: Pick<WaitRow, "name" | "request_json">) => {
+    const request = wait.request_json === null ? null : jsonValue(wait.request_json);
+    const title =
+      request !== null && typeof request === "object" && !Array.isArray(request)
+        ? (request as { readonly title?: unknown }).title
+        : undefined;
+    return typeof title === "string" && title.trim() !== "" ? title : wait.name;
+  };
   /** A question claimed by an answer or its timeout is resolved, whichever claimed it. */
   const questionClaimed = Effect.fn("WorkflowStore.questionClaimed")(function* (
     runId: string,
@@ -1253,6 +1254,11 @@ export const make = Effect.gen(function* () {
       CROSS JOIN workflow_runs c ON c.parent_run_id = w.run_id AND c.parent_wait = w.name
       WHERE w.signalled_at IS NULL AND c.ended_at IS NOT NULL
     `.pipe(Effect.orDie),
+    endedSince: Effect.fn("WorkflowStore.endedSince")(function* (since) {
+      return yield* sql<{ run_id: string }>`
+        SELECT run_id FROM workflow_runs WHERE ended_at IS NOT NULL AND ended_at >= ${since}
+      `.pipe(Effect.orDie);
+    }),
     stepThread: Effect.fn("WorkflowStore.stepThread")(
       function* (runId, name, threadId, environment, turnId) {
         yield* write(
@@ -1457,6 +1463,15 @@ export const make = Effect.gen(function* () {
           : typeof filter.subject === "string"
             ? [sql`(subject_url = ${filter.subject} OR subject_key = ${filter.subject})`]
             : [sql`subject_kind = ${filter.subject.kind} AND subject_key = ${filter.subject.key}`]),
+        ...(filter.touched === undefined
+          ? []
+          : [
+              sql`EXISTS (
+                SELECT 1 FROM workflow_run_references t
+                WHERE t.run_id = r.run_id AND t.kind = ${filter.touched.kind}
+                  AND t.key = ${filter.touched.key}
+              )`,
+            ]),
         ...(filter.kind === undefined
           ? []
           : [
@@ -1553,7 +1568,8 @@ export const make = Effect.gen(function* () {
       return yield* sql<StepRow>`
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
-               s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
+               s.attempts, s.detail, s.thread_id, s.environment_id, s.turn_id, s.result_json,
+               s.said,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me

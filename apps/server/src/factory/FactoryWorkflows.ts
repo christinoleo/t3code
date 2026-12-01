@@ -1,43 +1,43 @@
-import * as NodeOS from "node:os";
-
-import { CommandId, factoryProjectSettingsOf, ProjectId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
+import {
+  factoryProjectSettingsOf,
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { HttpClient } from "effect/http";
-import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
-import packageJson from "../../package.json" with { type: "json" };
 import { ServerConfig } from "../config.ts";
-import { readFeedbackReports } from "../feedback/FeedbackList.ts";
-import * as IssueService from "../issue/IssueService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as PeerLinks from "../peer/PeerLinks.ts";
-import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
-import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { sourceCheckoutConfig } from "../sourceUpdate/sourceCheckout.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { BuiltInWorkflows } from "../workflows/builtIn.ts";
+import { text } from "../workflows/workflow.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
-import { machines, settleLinked, stopOrphan } from "./FactoryPlacement.ts";
-import { enabledProjects } from "./FactorySettings.ts";
-import { MAIN, makeFactoryWorkflows } from "./factoryWorkflow.ts";
+import { FACTORY_WORKFLOW, FactoryStepError, MAIN, makeFactoryRun, taskTag } from "./factoryRun.ts";
 import { runMergedCheck } from "./mergedCheck.ts";
-import { ciOnMain } from "./intake/ciOnMain.ts";
-import { externalIssues } from "./intake/externalIssues.ts";
-import { posthogErrors } from "./intake/posthogErrors.ts";
-import { t3Feedback } from "./intake/t3Feedback.ts";
 
+/**
+ * A task an agent step filed, as a split, belongs to its run's owning chat, not to the step; one a
+ * step of a run no chat owns filed has no owner, as a task filed outside a chat has none.
+ */
+export const owningChatOf = (
+  filer: ThreadId,
+  shell: Pick<OrchestrationV2ThreadShell, "workflowRun" | "lineage"> | null,
+): ThreadId | null => (shell?.workflowRun === undefined ? filer : shell.lineage.parentThreadId);
+
+const baseRef = `refs/remotes/origin/${MAIN}`;
+
+const outside = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.mapError(effect, (error) => new FactoryStepError({ reason: text(error) }));
+
+/** The factory's workflow, with the store, settings, git and threads of this server behind it. */
 export const layer = Layer.effect(
   BuiltInWorkflows,
   Effect.gen(function* () {
@@ -46,138 +46,171 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagement.ThreadManagementService;
     const projects = yield* ProjectService.ProjectService;
     const vcs = yield* GitVcsDriver.GitVcsDriver;
-    const issues = yield* IssueService.IssueService;
-    const pullRequests = yield* PullRequestService.PullRequestService;
-    const sql = yield* SqlClient.SqlClient;
-    const http = yield* HttpClient.HttpClient;
     const processes = yield* ProcessRunner.ProcessRunner;
     const { worktreesDir } = yield* ServerConfig;
     const path = yield* Path.Path;
-    const gitFor = (operation: string) => (cwd: string, args: ReadonlyArray<string>) =>
+    const git = (operation: string) => (cwd: string, args: ReadonlyArray<string>) =>
       Effect.map(vcs.execute({ operation, cwd, args, timeoutMs: 120_000 }), (result) =>
         result.stdout.trim(),
       );
-    const git = gitFor("factory.baseTouchedSinceFork");
-    const fetchPair = (checkout: string, base: string, head: string) => {
-      const refs = [`refs/remotes/origin/${base}`, `refs/remotes/origin/${head}`] as const;
-      return Effect.as(
-        git(checkout, [
-          "fetch",
-          "--quiet",
-          "origin",
-          `+refs/heads/${base}:${refs[0]}`,
-          `+refs/heads/${head}:${refs[1]}`,
-        ]),
-        refs,
+    const checkout = (scope: string) =>
+      Effect.map(
+        Effect.flatMap(projects.getById(ProjectId.make(scope)), Effect.fromOption),
+        (project) => project.workspaceRoot,
       );
-    };
-    const head = (cwd: string) =>
-      gitFor("factory.version")(cwd, ["rev-parse", "HEAD"]).pipe(
-        Effect.map((sha) => (sha === "" ? null : sha)),
-        Effect.orElseSucceed(() => null),
+    const fetch = (cwd: string, branches: ReadonlyArray<string>) =>
+      git("factory.fetch")(cwd, [
+        "fetch",
+        "--quiet",
+        "origin",
+        ...branches.map((branch) => `+refs/heads/${branch}:refs/remotes/origin/${branch}`),
+      ]);
+    // A worker's own subagent files for the worker, so the owner is found from the worker up.
+    const owningChat = (
+      threadId: ThreadId,
+    ): Effect.Effect<ThreadId | null, Effect.Error<ReturnType<typeof threads.getThreadShell>>> =>
+      Effect.flatMap(threads.getThreadShell(threadId), (shell) =>
+        shell !== null &&
+        shell.workflowRun === undefined &&
+        shell.lineage.relationshipToParent === "subagent" &&
+        shell.lineage.parentThreadId !== null
+          ? owningChat(shell.lineage.parentThreadId)
+          : Effect.succeed(owningChatOf(threadId, shell)),
       );
-    const server = yield* Option.match(yield* sourceCheckoutConfig, {
-      onNone: () => Effect.succeed(`v${packageJson.version}`),
-      onSome: head,
-    });
-    const skills = path.join(NodeOS.homedir(), ".agents", "skills", "maestro-worker");
-    const files = (listed: string) => listed.split("\n").filter((file) => file !== "");
-    const services = yield* Effect.context<
-      | HostResources.HostResources
-      | ProjectService.ProjectService
-      | ProviderRegistry.ProviderRegistry
-      | PeerLinks.PeerLinks
-      | PeerMcpClient.PeerMcpClient
-    >();
-    // A refusal is expected while the thread's work runs; the tick tries again a minute later.
-    const settled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      effect.pipe(
-        Effect.as(true),
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.succeed(false),
-        ),
-      );
-    return makeFactoryWorkflows({
-      tasks,
-      issues,
-      intake: [
-        t3Feedback(Effect.provideService(readFeedbackReports, SqlClient.SqlClient, sql)),
-        externalIssues(issues, (project) =>
-          Effect.map(projects.getShell(project), (shell) => {
-            // A fork binds its upstream first and its own repository second.
-            const bindings = sourceControlDefinitions.issueBindings(
-              Option.getOrUndefined(shell)?.repositoryIdentity,
-            );
-            return bindings.length > 1 ? bindings[0] : undefined;
-          }),
-        ),
-        ciOnMain(MAIN, pullRequests.failedBranchRuns),
-        posthogErrors(http, (project) =>
-          Effect.map(settings.getSettings, (all) => all.factory.posthog[project]),
-        ),
-      ],
-      version: Effect.map(head(skills), (commit) => ({ server, skills: commit })),
-      enabledProjects: Effect.map(settings.getSettings, enabledProjects),
-      projectSettings: (project) =>
-        Effect.map(settings.getSettings, (all) => factoryProjectSettingsOf(all, project)),
-      machines: Effect.provide(machines, services),
-      stopOrphan: (thread) => Effect.provide(stopOrphan(thread), services),
-      settle: (thread) =>
-        thread.environment === undefined
-          ? settled(
-              Effect.flatMap(Clock.currentTimeMillis, (at) =>
-                threads.settleThread({
-                  threadId: ThreadId.make(thread.threadId),
-                  // A refused command keeps its receipt, so a retry under the same id is refused again.
-                  commandId: CommandId.make(`factory:settle:${thread.threadId}:${at}`),
-                  byOwnAgent: false,
+    return [
+      makeFactoryRun({
+        task: (key) =>
+          tasks.byKey(key.scope, key.number).pipe(
+            Effect.flatMap((task) =>
+              Effect.map(
+                task.author.kind === "agent" && task.author.environmentId === undefined
+                  ? owningChat(ThreadId.make(task.author.threadId))
+                  : Effect.succeed(null),
+                (filedBy) => ({
+                  generation: task.generation,
+                  state: task.state,
+                  title: task.title,
+                  body: task.body,
+                  url: task.url,
+                  createdAt: task.createdAt,
+                  filedBy,
                 }),
               ),
-            )
-          : settled(Effect.provide(settleLinked(thread), services)),
-      baseTouchedSinceFork: Effect.fn("FactoryWorkflows.baseTouchedSinceFork")(function* ({
-        checkout,
-        base,
-        head,
-      }) {
-        const [baseRef, headRef] = yield* fetchPair(checkout, base, head);
-        const from = yield* git(checkout, ["merge-base", baseRef, headRef]);
-        const moved = new Set(files(yield* git(checkout, ["diff", "--name-only", from, baseRef])));
-        if (moved.size === 0) return false;
-        const changes = files(yield* git(checkout, ["diff", "--name-only", from, headRef]));
-        return changes.some((file) => moved.has(file));
-      }),
-      checkMerged: Effect.fn("FactoryWorkflows.checkMerged")(function* ({
-        checkout,
-        base,
-        head,
-        command,
-      }) {
-        const [baseRef, headRef] = yield* fetchPair(checkout, base, head);
-        const id = yield* Effect.sync(SecureRandom.ulidUnsafe);
-        return yield* runMergedCheck(gitFor("factory.checkMerged"), processes, {
-          checkout,
-          scratch: path.join(worktreesDir, "factory-checks", id),
-          baseRef,
-          headRef,
+            ),
+            Effect.catchTags({ TaskNotFoundError: () => Effect.succeed(null) }),
+            outside,
+          ),
+        move: (key, to, runId, reason) =>
+          Effect.flatMap(tasks.byKey(key.scope, key.number), (task) =>
+            tasks
+              .transition(task.id, to, { kind: "factory", runId }, reason, key.generation)
+              .pipe(
+                Effect.as(true),
+                Effect.catchTags({ TaskTransitionError: () => Effect.succeed(false) }),
+              ),
+          ).pipe(outside),
+        settings: (scope) =>
+          Effect.map(settings.getSettings, (all) =>
+            factoryProjectSettingsOf(all, ProjectId.make(scope)),
+          ).pipe(outside),
+        baseHead: Effect.fn("FactoryWorkflows.baseHead")(function* (scope) {
+          const cwd = yield* outside(checkout(scope));
+          yield* outside(fetch(cwd, [MAIN]));
+          return yield* outside(git("factory.baseHead")(cwd, ["rev-parse", baseRef]));
+        }),
+        checkMerged: Effect.fn("FactoryWorkflows.checkMerged")(function* ({
+          scope,
+          branch,
           command,
-        });
+        }) {
+          const cwd = yield* outside(checkout(scope));
+          yield* outside(fetch(cwd, [MAIN, branch]));
+          const id = yield* Effect.sync(SecureRandom.ulidUnsafe);
+          return yield* outside(
+            runMergedCheck(git("factory.checkMerged"), processes, {
+              checkout: cwd,
+              scratch: path.join(worktreesDir, "factory-checks", id),
+              baseRef,
+              headRef: `refs/remotes/origin/${branch}`,
+              command,
+            }),
+          );
+        }),
+        threadGone: (thread) =>
+          Effect.map(
+            threads.getThreadShell(ThreadId.make(thread.threadId)),
+            (shell) => shell === null || shell.deletedAt !== null,
+          ).pipe(outside),
       }),
-      ensureBranch: Effect.fn("FactoryWorkflows.ensureBranch")(function* ({
-        project,
-        branch,
-        from,
-      }) {
-        const { workspaceRoot: checkout } = yield* Effect.flatMap(
-          projects.getById(ProjectId.make(project)),
-          Effect.fromOption,
-        );
-        const run = gitFor("factory.ensureBranch");
-        if ((yield* run(checkout, ["ls-remote", "origin", `refs/heads/${branch}`])) !== "") return;
-        const fromRef = `refs/remotes/origin/${from}`;
-        yield* run(checkout, ["fetch", "--quiet", "origin", `+refs/heads/${from}:${fromRef}`]);
-        yield* run(checkout, ["push", "--quiet", "origin", `${fromRef}:refs/heads/${branch}`]);
-      }),
-    });
+    ];
   }),
 ).pipe(Layer.provide(Layer.mergeAll(FactoryTasks.layer, GitVcsDriver.layer, ProcessRunner.layer)));
+
+/**
+ * Starts a run for each Ready, unblocked build task of a project whose factory is on: at boot,
+ * when a task is filed or changes, and when a project's factory is turned on. A run's key is the
+ * task and its generation, so starting one twice is the same run. A task someone drops has its run
+ * cancelled.
+ */
+export const starter = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const tasks = yield* FactoryTasks.FactoryTasks;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const workflows = yield* Workflows.Workflows;
+    const enabledScopes = Effect.map(settings.getSettings, (all) =>
+      Object.entries(all.factory.projects).flatMap(([id, project]) =>
+        project.enabled ? [id] : [],
+      ),
+    );
+    const sweep = Effect.gen(function* () {
+      for (const scope of yield* enabledScopes) {
+        for (const task of yield* tasks.dispatchable(scope)) {
+          yield* workflows.start(
+            FACTORY_WORKFLOW,
+            { scope, number: task.number, generation: task.generation },
+            { idempotencyKey: `factory/${scope}/${task.number}/${task.generation}` },
+          );
+        }
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("The factory could not start its tasks", cause),
+      ),
+    );
+    const cancelRuns = Effect.fn("FactoryWorkflows.cancelRuns")(
+      function* (task: FactoryTasks.Task) {
+        for (const run of yield* workflows.list({
+          tag: taskTag({ scope: task.scope, number: task.number }),
+        })) {
+          if (run.workflow !== FACTORY_WORKFLOW) continue;
+          if (["completed", "stopped", "skipped", "cancelled"].includes(run.status)) continue;
+          yield* workflows.cancel(run.runId, "Its task was dropped.");
+        }
+      },
+      (effect) => Effect.ignore(effect),
+    );
+    const changes = yield* tasks.subscribeChanges;
+    const settingsChanges = yield* settings.subscribeChanges;
+    yield* sweep;
+    yield* changes.pipe(
+      // A run that dropped its own task ends itself, and says why.
+      Stream.runForEach(({ task, by }) =>
+        Effect.andThen(
+          task.state === "dropped" && by.kind !== "factory" ? cancelRuns(task) : Effect.void,
+          sweep,
+        ),
+      ),
+      Effect.forkScoped,
+    );
+    yield* settingsChanges.pipe(
+      Stream.map((all) =>
+        Object.entries(all.factory.projects)
+          .flatMap(([id, project]) => (project.enabled ? [id] : []))
+          .join("\n"),
+      ),
+      Stream.changes,
+      Stream.runForEach(() => sweep),
+      Effect.forkScoped,
+    );
+  }),
+).pipe(Layer.provide(FactoryTasks.layer));

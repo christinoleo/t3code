@@ -5,7 +5,7 @@ description: Index of the engineering principles, grouped by stage (plan, build,
 
 # Principles
 
-Each principle is a skill at `~/.agents/skills/principle-<name>/SKILL.md`. Most are hidden from the skill list, so open them by path. Read your stage's group below, and open a principle in full only when its situation comes up. When a principle changes a decision, name it where the decision is recorded (under `maestro`: the `maestro: decided` comment), with the choice it changed.
+Each principle is a skill at `~/.agents/skills/principle-<name>/SKILL.md`. Most are hidden from the skill list, so open them by path. Read your stage's group below, and open a principle in full only when its situation comes up. When a principle changes a decision, name it where the decision is recorded (for a factory worker: the PR body's decisions), with the choice it changed.
 
 ## Plan
 

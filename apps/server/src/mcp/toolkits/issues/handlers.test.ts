@@ -353,6 +353,7 @@ describe("issue toolkit handlers", () => {
       expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
       expect(unbound.message).toContain("Use one of: ENG, OPS.");
       expect(yield* Ref.get(filedIn)).toEqual(["OPS", "ENG"]);
+      expect(yield* Ref.get(harness.links)).toEqual([]);
     }),
   );
 
@@ -386,6 +387,12 @@ describe("issue toolkit handlers", () => {
         relations: { blockedBy: [{ key: "1" }] },
       });
       expect(yield* blocked).toEqual(["Panel"]);
+      expect(
+        (yield* Ref.get(harness.links)).map((link) => [link.threadId, link.ref.key, link.title]),
+      ).toEqual([
+        [THREAD_ID, "1", "Store"],
+        [THREAD_ID, "2", "Panel"],
+      ]);
       expect((yield* harness.call("read_issue", { key: "1" })).relations?.blocking).toMatchObject([
         { key: "2", title: "Panel" },
       ]);
@@ -413,35 +420,6 @@ describe("issue toolkit handlers", () => {
         ),
       ),
     ),
-  );
-
-  it.effect("refuses every issue write from a read-only workflow step, and still reads", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness([], undefined, (threadId) => ({
-        ...McpToolAccessTestkit.liveThreadShell(threadId, { interactionMode: "plan" }),
-        workflowRun: {
-          environmentId: EnvironmentId.make("environment-1"),
-          runId: "run-1",
-          workflow: "factory-task",
-          step: "triage",
-          readOnly: true,
-        },
-      }));
-      const refused = { code: "capability_denied" };
-      expect(yield* Effect.flip(harness.call("create_issue", { title: "Build it" }))).toMatchObject(
-        refused,
-      );
-      expect(
-        yield* Effect.flip(harness.call("update_issue", { key: "7", labels: [] })),
-      ).toMatchObject(refused);
-      expect(
-        yield* Effect.flip(harness.call("comment_on_issue", { key: "7", body: "Approved." })),
-      ).toMatchObject(refused);
-      expect(
-        yield* Effect.flip(harness.call("set_issue_state", { key: "7", state: "closed" })),
-      ).toMatchObject(refused);
-      expect(yield* harness.call("read_issue", { key: "7" })).toMatchObject({ key: "7" });
-    }),
   );
 
   it.effect("refuses a credential without the issues capability", () =>

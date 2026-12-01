@@ -569,43 +569,6 @@ describe("resolveThreadStatusPill", () => {
     });
   });
 
-  it("shows Factory while filed work is open, behind the thread's own work and questions", () => {
-    const idle = {
-      ...baseThread,
-      interactionMode: "default" as const,
-      latestRun: makeLatestRun(),
-      lastVisitedAt: "2026-03-09T10:04:00.000Z",
-      runtime: { ...baseThread.runtime, status: "completed" as const, activeRunId: null },
-    };
-    expect(resolveThreadStatusPill({ thread: { ...idle, factory: "open" } })).toMatchObject({
-      label: "Factory",
-      dotClass: "bg-teal-500 dark:bg-teal-300/90",
-    });
-    expect(resolveThreadStatusPill({ thread: { ...idle, factory: "needs-you" } })).toMatchObject({
-      label: expect.stringMatching(/^Needs you/),
-      dotClass: "bg-amber-500 dark:bg-amber-300/90",
-    });
-    expect(resolveThreadStatusPill({ thread: { ...baseThread, factory: "open" } })).toMatchObject({
-      label: "Working",
-    });
-    expect(
-      resolveThreadStatusPill({ thread: { ...idle, hasPendingUserInput: true, factory: "open" } }),
-    ).toMatchObject({ label: "Awaiting Input" });
-    expect(
-      resolveThreadStatusPill({
-        thread: {
-          ...idle,
-          interactionMode: "plan",
-          hasActionableProposedPlan: true,
-          factory: "needs-you",
-        },
-      }),
-    ).toMatchObject({ label: "Plan Ready" });
-    expect(resolveThreadStatusPill({ thread: { ...idle, factory: null } })).toMatchObject({
-      label: "Completed",
-    });
-  });
-
   it("shows plan ready when a settled plan turn has a proposed plan ready for follow-up", () => {
     expect(
       resolveThreadStatusPill({

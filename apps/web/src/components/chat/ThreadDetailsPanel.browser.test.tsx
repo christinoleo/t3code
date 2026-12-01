@@ -170,6 +170,49 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
+const workflowRuns = vi.hoisted(() => ({ asked: [] as unknown[] }));
+vi.mock(import("~/components/workflows/useWorkflowEnvironmentIds"), () => ({
+  useWorkflowEnvironmentIds: () => [EnvironmentId.make("environment")],
+}));
+vi.mock(import("~/state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const now = "2026-12-01T00:00:00.000Z";
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      workflowRunsAbout: ((target: { input: unknown }) => {
+        workflowRuns.asked.push(target.input);
+        return Atom.make(
+          AsyncResult.success({
+            runs: [
+              {
+                runId: "run-1",
+                workflow: "factory",
+                version: 1,
+                title: "T3-1: Make it faster",
+                status: "running",
+                detail: null,
+                result: null,
+                pauses: 0,
+                retired: false,
+                resumesAt: null,
+                parentRunId: null,
+                parentStep: null,
+                subject: { kind: "thread", key: "thread", title: "" },
+                startedAt: now,
+                updatedAt: now,
+                endedAt: null,
+              },
+            ],
+            questions: [],
+          }),
+        );
+      }) as never,
+    },
+  };
+});
+
 import { render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -470,4 +513,11 @@ it("updates the draft base branch instead of checking out a previous worktree wh
     worktreePath: null,
     envMode: "worktree",
   });
+});
+
+it("lists the workflow runs about this chat", async () => {
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: `${SCRATCH_ROOT}/thread` });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.getByText("T3-1: Make it faster")).toBeVisible();
+  expect(workflowRuns.asked).toContainEqual({ subject: "thread" });
 });

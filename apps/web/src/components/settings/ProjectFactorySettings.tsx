@@ -3,10 +3,8 @@ import {
   factoryProjectSettingsOf,
   factorySettingsPatch,
   type FactoryBudgets,
-  type FactoryIntake,
   type FactoryProjectSettingsPatch,
   IssueTrackerKind,
-  type ModelSelection,
   type ProjectId,
   type PullRequestMergeMethod,
   TASK_TRACKER_KIND,
@@ -14,7 +12,6 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { msg, useGT, useMessages } from "gt-react";
-import { XIcon } from "lucide-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
@@ -29,10 +26,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
-import { SecretInput } from "./SecretInput";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const MERGE_METHODS = {
@@ -43,45 +38,29 @@ const MERGE_METHODS = {
 } satisfies Record<PullRequestMergeMethod, string>;
 
 const BUDGETS = {
-  build: { title: msg("Build attempts"), description: msg("Agent failures before Needs you.") },
-  review: { title: msg("Review attempts"), description: msg("Agent failures before Needs you.") },
   fixRounds: {
     title: msg("Fix rounds"),
-    description: msg("Review-and-fix rounds, failing CI included, before Needs you."),
+    description: msg(
+      "Times a review sends the builder back to fix, before the run asks Retry or Drop.",
+    ),
   },
   infraRetries: {
     title: msg("Free retries"),
-    description: msg("Restarts and lost machines in a row before Needs you."),
+    description: msg("Turns that died, or git and host hiccups, retried on the same thread."),
   },
   buildTimeoutMinutes: {
-    title: msg("Slow build"),
-    description: msg(
-      "Minutes before a build counts as slow for the epic retro. It is never stopped.",
-    ),
+    title: msg("Build time"),
+    description: msg("Minutes a build may work. Time spent waiting on your answer doesn't count."),
   },
   reviewTimeoutMinutes: {
-    title: msg("Slow review"),
-    description: msg(
-      "Minutes before a review counts as slow for the epic retro. Also how long CI checks may take.",
-    ),
+    title: msg("Review time"),
+    description: msg("Minutes a review may work. Time spent waiting on your answer doesn't count."),
+  },
+  checksTimeoutMinutes: {
+    title: msg("Checks time"),
+    description: msg("Minutes the pull request's CI checks may take."),
   },
 } satisfies Record<keyof FactoryBudgets, { title: string; description: string }>;
-
-const INTAKE = {
-  ciOnMain: { title: msg("Failing CI on main"), description: msg("Each failure becomes a task.") },
-  externalIssues: {
-    title: msg("Other people's issues"),
-    description: msg("Triaged read-only; their tasks wait for your approval."),
-  },
-  t3Feedback: {
-    title: msg("T3 feedback and crash reports"),
-    description: msg("Each report is triaged into a task."),
-  },
-  posthogErrors: {
-    title: msg("PostHog errors"),
-    description: msg("New or spiking errors are triaged into tasks."),
-  },
-} satisfies Record<Exclude<keyof FactoryIntake, "trackerLabel">, unknown>;
 
 /** One block per checkout: each environment runs its own copy of the project's factory. */
 export function ProjectFactorySettings({
@@ -130,14 +109,8 @@ function CheckoutFactory({
   const defaultModel = resolveProjectSettings(settings, projectId).settings.defaultModelSelection;
   const noModel = factory.builder === null && defaultModel === null;
 
-  const save = async (patch: Omit<FactoryProjectSettingsPatch, "enabledAt">) => {
-    const next = factorySettingsPatch(
-      factory,
-      projectId,
-      patch,
-      new Date().toISOString(),
-      defaultModel,
-    );
+  const save = async (patch: FactoryProjectSettingsPatch) => {
+    const next = factorySettingsPatch(factory, projectId, patch, defaultModel);
     if (next === null) return;
     if (next.turnsOn) {
       const bound = await bind({
@@ -151,10 +124,6 @@ function CheckoutFactory({
     }
     updateSettings(next.patch);
   };
-
-  const posthog = settings.factory.posthog[projectId];
-  const savePosthog = (fields: { projectUrl?: string; apiKey?: string }) =>
-    updateSettings({ factory: { posthog: { [projectId]: fields } } });
 
   const instanceEntries = providerInstanceEntriesFor(providers, settings, projectId);
   const shown =
@@ -170,19 +139,6 @@ function CheckoutFactory({
     shown?.instanceId ?? null,
     shown?.model ?? null,
   );
-  const toggleReviewer = (instanceId: ModelSelection["instanceId"], model: string) => {
-    const has = factory.reviewers.some(
-      (reviewer) => reviewer.instanceId === instanceId && reviewer.model === model,
-    );
-    void save({
-      reviewers: has
-        ? factory.reviewers.filter(
-            (reviewer) => !(reviewer.instanceId === instanceId && reviewer.model === model),
-          )
-        : [...factory.reviewers, createModelSelection(instanceId, model)],
-    });
-  };
-
   const numberRow = (key: keyof FactoryBudgets) => (
     <SettingsRow
       key={key}
@@ -216,7 +172,7 @@ function CheckoutFactory({
         description={
           <>
             {gt(
-              "Builds this project's T3 tasks into merged pull requests on its own, and asks you only what it can't decide. On also turns on Workflows and lists the project's T3 tasks in Issues. Off starts no new tasks; running ones finish.",
+              "Builds this project's T3 tasks into merged pull requests on its own. Its agents ask you in their own chats what they can't decide. On also turns on Workflows and lists the project's T3 tasks in Issues. Off starts no new tasks; running ones finish.",
             )}
             {showCheckout ? (
               <span className="mt-1 block truncate">
@@ -275,36 +231,35 @@ function CheckoutFactory({
         }
       />
       <SettingsRow
-        title={gt("Review models")}
+        title={gt("Reviewer model")}
         description={gt(
-          "Each review picks one at random, so the reviewer is never the agent that built it. None uses the builder model.",
+          "Reviews each pull request in a thread of its own, never the builder's. Unset uses the project's default model.",
         )}
         control={
-          shown !== null ? (
-            <ProviderModelPicker
-              environmentId={environmentId}
-              activeInstanceId={factory.reviewers[0]?.instanceId ?? shown.instanceId}
-              model={factory.reviewers[0]?.model ?? shown.model}
-              selectedModels={factory.reviewers}
-              onToggleModel={toggleReviewer}
-              lockedProvider={null}
-              instanceEntries={instanceEntries}
-              modelOptionsByInstance={modelOptionsByInstance}
-              isComposerOwned={false}
-              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-              triggerAriaLabel={gt("Review models")}
-              {...(factory.reviewers.length === 0
-                ? { triggerLabel: gt("None") }
-                : factory.reviewers.length > 1
-                  ? {
-                      triggerLabel: gt("{count} models", {
-                        count: String(factory.reviewers.length),
-                      }),
-                    }
-                  : {})}
-              onInstanceModelChange={toggleReviewer}
-            />
-          ) : null
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {shown !== null ? (
+              <ProviderModelPicker
+                environmentId={environmentId}
+                activeInstanceId={(factory.reviewer ?? shown).instanceId}
+                model={(factory.reviewer ?? shown).model}
+                lockedProvider={null}
+                instanceEntries={instanceEntries}
+                modelOptionsByInstance={modelOptionsByInstance}
+                isComposerOwned={false}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                triggerAriaLabel={gt("Reviewer model")}
+                {...(factory.reviewer === null ? { triggerLabel: gt("Project default") } : {})}
+                onInstanceModelChange={(instanceId, model) =>
+                  void save({ reviewer: createModelSelection(instanceId, model) })
+                }
+              />
+            ) : null}
+            {factory.reviewer !== null ? (
+              <Button size="xs" variant="outline" onClick={() => void save({ reviewer: null })}>
+                {gt("Use default")}
+              </Button>
+            ) : null}
+          </div>
         }
       />
       <SettingsRow
@@ -333,7 +288,7 @@ function CheckoutFactory({
       <SettingsRow
         title={gt("Check before merging")}
         description={gt(
-          "A shell command the factory runs on the pull request merged into its current base, right before merging; the base is in $BASE. A failure goes back for a fix round. Empty merges without it.",
+          "A shell command the factory runs on the pull request merged into its current base, right before merging; the base is in $BASE. A failure goes back to the builder. Empty merges without it.",
         )}
       >
         <div className="mt-3 max-w-2xl pb-3.5">
@@ -349,108 +304,6 @@ function CheckoutFactory({
           />
         </div>
       </SettingsRow>
-      <SettingsRow
-        title={gt("Instructions")}
-        description={gt("Added to every worker's brief, for rules this project's agents follow.")}
-      >
-        <div className="mt-3 max-w-2xl pb-3.5">
-          <Textarea
-            key={factory.instructions}
-            defaultValue={factory.instructions}
-            rows={3}
-            aria-label={gt("Factory instructions")}
-            onBlur={(event) => {
-              const instructions = event.target.value.trim();
-              if (instructions !== factory.instructions) void save({ instructions });
-            }}
-          />
-        </div>
-      </SettingsRow>
-      <SettingsRow
-        title={gt("Intake label")}
-        description={gt(
-          "An issue on the project's tracker that gets this label becomes a task. Only labels added after the factory first turned on count: to queue an issue labelled earlier, remove the label and add it again. Empty turns it off.",
-        )}
-        control={
-          <Input
-            key={factory.intake.trackerLabel ?? ""}
-            className="w-full sm:w-48"
-            defaultValue={factory.intake.trackerLabel ?? ""}
-            aria-label={gt("Intake label")}
-            onBlur={(event) => {
-              const label = event.target.value.trim();
-              const trackerLabel = label === "" ? null : label;
-              if (trackerLabel !== factory.intake.trackerLabel) {
-                void save({ intake: { trackerLabel } });
-              }
-            }}
-          />
-        }
-      />
-      {(Object.keys(INTAKE) as Array<keyof typeof INTAKE>).map((key) => (
-        <SettingsRow
-          key={key}
-          title={m(INTAKE[key].title)}
-          description={m(INTAKE[key].description)}
-          control={
-            <Switch
-              checked={factory.intake[key]}
-              onCheckedChange={(checked) => void save({ intake: { [key]: Boolean(checked) } })}
-              aria-label={m(INTAKE[key].title)}
-            />
-          }
-        />
-      ))}
-      {factory.intake.posthogErrors ? (
-        <>
-          <SettingsRow
-            title={gt("PostHog project")}
-            description={gt("The project's page in PostHog, as its address bar shows it.")}
-            control={
-              <Input
-                key={posthog?.projectUrl ?? ""}
-                className="w-full sm:w-72"
-                defaultValue={posthog?.projectUrl ?? ""}
-                placeholder="https://us.posthog.com/project/12345"
-                aria-label={gt("PostHog project")}
-                onBlur={(event) => {
-                  const projectUrl = event.target.value.trim();
-                  if (projectUrl !== (posthog?.projectUrl ?? "")) savePosthog({ projectUrl });
-                }}
-              />
-            }
-          />
-          <SettingsRow
-            title={gt("PostHog API key")}
-            description={gt(
-              "A personal API key with read access to error tracking. It stays on this server.",
-            )}
-            control={
-              <div className="flex w-full min-w-0 items-center gap-2 sm:w-72">
-                <SecretInput
-                  size="sm"
-                  className="min-w-0 flex-1"
-                  configured={(posthog?.apiKey ?? "") !== ""}
-                  value=""
-                  aria-label={gt("PostHog API key")}
-                  onCommit={(apiKey) => savePosthog({ apiKey })}
-                />
-                {(posthog?.apiKey ?? "") !== "" ? (
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    variant="ghost-destructive"
-                    onClick={() => savePosthog({ apiKey: "" })}
-                    aria-label={gt("Clear PostHog API key")}
-                  >
-                    <XIcon className="size-3.5" />
-                  </Button>
-                ) : null}
-              </div>
-            }
-          />
-        </>
-      ) : null}
       <AdvancedSettings targetIds={[]}>
         {(Object.keys(BUDGETS) as Array<keyof FactoryBudgets>).map(numberRow)}
       </AdvancedSettings>

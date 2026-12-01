@@ -92,14 +92,13 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
-  it("replaces a factory builder without the old model's options, and keeps the first enabledAt", () => {
+  it("replaces a factory builder without the old model's options", () => {
     const project = ProjectId.make("alpha");
     const builder = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "haiku" };
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       factory: {
         projects: {
           [project]: {
-            enabledAt: "2026-11-28T10:00:00.000Z",
             builder: {
               instanceId: ProviderInstanceId.make("codex"),
               model: "gpt",
@@ -110,10 +109,7 @@ describe("serverSettings helpers", () => {
       },
     });
     const next = applyServerSettingsPatch(settings, {
-      factory: { projects: { [project]: { builder, enabledAt: "2026-11-28T10:30:00.000Z" } } },
-    });
-    expect(next.factory.projects[project]).toMatchObject({
-      enabledAt: "2026-11-28T10:00:00.000Z",
+      factory: { projects: { [project]: { builder } } },
     });
     expect(next.factory.projects[project]?.builder).toEqual(builder);
   });

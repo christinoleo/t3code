@@ -843,6 +843,7 @@ export const make = Effect.gen(function* () {
       for (const task of projection.subagents ?? []) {
         if (
           task.origin !== "app_owned" ||
+          task.workflowOwned === true ||
           task.runId === null ||
           !cutRunIds.has(task.runId) ||
           task.completionWake !== "settled_only" ||
