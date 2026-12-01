@@ -30,7 +30,7 @@ it.effect(
         list: (query) =>
           Effect.succeed([
             {
-              runId: `run of ${query?.subject}`,
+              runId: `run of ${query?.tag}`,
               workflow: "factory",
               status: "running",
             } as WorkflowRun,
@@ -69,7 +69,7 @@ it.effect(
 
         const panel = yield* tasks.byKey(APP, 2);
         yield* tasks.transition(panel.id, "dropped", { kind: "person", name: "you" });
-        expect(yield* Deferred.await(cancelled)).toBe(`run of ${panel.url}`);
+        expect(yield* Deferred.await(cancelled)).toBe("run of task:app:2");
       }).pipe(
         Effect.provide(
           starter.pipe(
