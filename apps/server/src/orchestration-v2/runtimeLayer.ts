@@ -59,6 +59,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as FactoryWorkflows from "../factory/FactoryWorkflows.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as WorkflowQuestionWakes from "../workflows/WorkflowQuestionWakes.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import * as ThreadImportService from "./ThreadImportService.ts";
@@ -456,6 +457,11 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   FactoryWorkflows.starter.pipe(Layer.provide(layerWorkflowsProvided)),
+  WorkflowQuestionWakes.layerStarted.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerWorkflowsProvided, layerOrchestratorProvided, ProjectionStore.layer),
+    ),
+  ),
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,

@@ -66,7 +66,7 @@ t3 workflow store set <key> '<json>'
 
 - **Question kinds & tags**: Declare `asks: { kindKey: "Label" }` in workflow options and pass `kind` to `ask(...)` to filter open questions under **Needs you** (and `t3 workflow questions --kind <kind>`). Use `tags([...])` to label runs for filtering.
 - **Rich choices & links**: Pass `links: [{ label, url }]` and choice objects `{ value, description, requireReason }` to require an explanation before answering. Answers record `answeredAt` and `answeredBy`.
-- **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `t3 workflow list --subject <url>`. A run about a chat (`{ threadId }`) shows in that chat's details, and its agents run as the chat's delegated tasks: they show under the chat, and when one asks a question, the chat is woken to answer it or ask you.
+- **Subjects**: Call `subject(issueOrPrOrThreadOrUrl)` (or pass `{ subject }` to `start(...)`) to display and link the target item in run lists, issue/PR views, and `t3 workflow list --subject <url>`. A run about a chat (`{ threadId }`) shows in that chat's details, and its agents run as the chat's delegated tasks: they show under the chat, and when one asks a question, or the run itself asks one, the chat is woken to answer it or ask you.
 
 ## Concurrency limits
 
