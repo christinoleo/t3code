@@ -874,6 +874,23 @@ const chatOwned = workflow(
     yield* agent("again", { brief: "Again.", thread: first.thread });
   }),
 );
+const TOUCHED_ISSUE = {
+  projectId: ProjectId.make("p1"),
+  tracker: "t3" as never,
+  host: "t3",
+  scope: "p1",
+  key: "5",
+};
+/** About a chat, and works on an issue it is not about. */
+const chatTouches = workflow(
+  "chatTouches",
+  { version: 1, payload: Schema.Struct({}) },
+  Effect.fn(function* () {
+    yield* subject({ threadId: "chat-3" });
+    yield* step("touch", { returns: Schema.Void }, noteReference(issueReference(TOUCHED_ISSUE)));
+    yield* wait("go", { returns: Schema.String });
+  }),
+);
 const aboutFinder = workflow(
   "aboutFinder",
   {
@@ -1060,6 +1077,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
     ...pooled,
     about,
     aboutFinder,
+    chatTouches,
     chatOwned,
   ];
   const engineOf = (registered: typeof all) =>
@@ -3575,6 +3593,32 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
         assert.deepStrictEqual(
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run about a chat shows on that chat and on an issue it worked on", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("chatTouches", {}, { idempotencyKey: "t" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        const onChat = yield* workflows.about({ subject: "chat-3" });
+        const onIssue = yield* workflows.about({
+          subject: "https://app.t3.codes/issues?scope=p1&key=5",
+          issue: TOUCHED_ISSUE,
+        });
+        const onOther = yield* workflows.about({
+          subject: "https://app.t3.codes/issues?scope=p1&key=6",
+          issue: { ...TOUCHED_ISSUE, key: "6" },
+        });
+        assert.deepStrictEqual(
+          [onChat, onIssue, onOther].map((about) => about.runs.map((run) => run.runId)),
+          [[runId], [runId], []],
         );
       }),
     );

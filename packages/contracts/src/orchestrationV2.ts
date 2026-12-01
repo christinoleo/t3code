@@ -174,7 +174,6 @@ export const OrchestrationV2WorkflowOrigin = Schema.Struct({
   runId: TrimmedNonEmptyString,
   workflow: TrimmedNonEmptyString,
   step: TrimmedNonEmptyString,
-  readOnly: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2WorkflowOrigin = typeof OrchestrationV2WorkflowOrigin.Type;
 
@@ -1109,6 +1108,12 @@ export const OrchestrationV2Subagent = Schema.Struct({
   modelSelection: Schema.optional(ModelSelection),
   executedModel: Schema.optional(Schema.String),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+  /**
+   * A workflow run's agent step, which the run owns, not the parent's turn: the parent's stop,
+   * delete and archive leave it running, its result never wakes the parent, and its thread does
+   * not settle by itself. Its questions still wake the parent.
+   */
+  workflowOwned: Schema.optional(Schema.Literal(true)),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),

@@ -432,6 +432,8 @@ export class WorkflowStore extends Context.Service<
       readonly tag?: string | undefined;
       /** Runs about this: the subject's kind and key, or text that is its web address or key. */
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
+      /** Runs that touched this, by its kind and key, whatever they are about. */
+      readonly touched?: { readonly kind: string; readonly key: string } | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
@@ -1452,6 +1454,15 @@ export const make = Effect.gen(function* () {
           : typeof filter.subject === "string"
             ? [sql`(subject_url = ${filter.subject} OR subject_key = ${filter.subject})`]
             : [sql`subject_kind = ${filter.subject.kind} AND subject_key = ${filter.subject.key}`]),
+        ...(filter.touched === undefined
+          ? []
+          : [
+              sql`EXISTS (
+                SELECT 1 FROM workflow_run_references t
+                WHERE t.run_id = r.run_id AND t.kind = ${filter.touched.kind}
+                  AND t.key = ${filter.touched.key}
+              )`,
+            ]),
         ...(filter.kind === undefined
           ? []
           : [

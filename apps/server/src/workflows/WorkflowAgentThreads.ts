@@ -331,11 +331,7 @@ const make = Effect.gen(function* () {
       }
       const runtimeMode = input.launch?.runtimeMode ?? defaults.defaultRuntimeMode;
       const interactionMode = input.launch?.interactionMode ?? "default";
-      const workflowRun: OrchestrationV2WorkflowOrigin = {
-        environmentId: here,
-        ...input.origin,
-        ...(input.launch?.readOnly ? { readOnly: true as const } : {}),
-      };
+      const workflowRun: OrchestrationV2WorkflowOrigin = { environmentId: here, ...input.origin };
       const delegated =
         input.parent === undefined
           ? undefined

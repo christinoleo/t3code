@@ -6954,6 +6954,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
           AND (json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
             OR json_extract(t.payload_json, '$.lineage.sideChat') = 1)
+          -- A workflow run's step lives as long as its run, not its parent.
+          AND json_extract(t.payload_json, '$.workflowRun') IS NULL
         ORDER BY t.thread_id`.pipe(
         Effect.map((rows) =>
           rows.map((row) => ({
@@ -9150,6 +9152,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND json_extract(t.payload_json, '$.settledOverride') IS NULL
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
+              -- A workflow run's step settles when its run is done with it, not between its turns.
+              AND NOT (
+                json_extract(t.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+                AND json_extract(t.payload_json, '$.workflowRun') IS NOT NULL
+              )
               AND (
                 json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
                 OR NOT EXISTS (

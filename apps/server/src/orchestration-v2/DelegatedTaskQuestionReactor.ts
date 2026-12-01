@@ -203,8 +203,10 @@ const make = Effect.gen(function* () {
       ) {
         return;
       }
-      // A blocking delegate_task wait delivers the question itself.
+      // A blocking delegate_task wait delivers the question itself. A workflow run's step has none,
+      // whichever turn of its thread asks.
       if (
+        task.workflowOwned !== true &&
         task.completionWake === "settled_only" &&
         event.payload.responseCapability.type === "live" &&
         parent.runs.some(

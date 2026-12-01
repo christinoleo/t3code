@@ -1,4 +1,10 @@
-import { factoryProjectSettingsOf, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  factoryProjectSettingsOf,
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Layer from "effect/Layer";
@@ -17,6 +23,15 @@ import * as Workflows from "../workflows/Workflows.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 import { FACTORY_WORKFLOW, FactoryStepError, MAIN, makeFactoryRun, taskTag } from "./factoryRun.ts";
 import { runMergedCheck } from "./mergedCheck.ts";
+
+/** A task an agent step filed, as a split, belongs to its run's owning chat, not to the step. */
+export const owningChatOf = (
+  filer: ThreadId,
+  shell: Pick<OrchestrationV2ThreadShell, "workflowRun" | "lineage"> | null,
+): ThreadId =>
+  shell?.workflowRun !== undefined && shell.lineage.parentThreadId !== null
+    ? shell.lineage.parentThreadId
+    : filer;
 
 const baseRef = `refs/remotes/origin/${MAIN}`;
 
@@ -51,22 +66,28 @@ export const layer = Layer.effect(
         "origin",
         ...branches.map((branch) => `+refs/heads/${branch}:refs/remotes/origin/${branch}`),
       ]);
+    const owningChat = (threadId: ThreadId) =>
+      Effect.map(threads.getThreadShell(threadId), (shell) => owningChatOf(threadId, shell));
     return [
       makeFactoryRun({
         task: (key) =>
           tasks.byKey(key.scope, key.number).pipe(
-            Effect.map((task) => ({
-              generation: task.generation,
-              state: task.state,
-              title: task.title,
-              body: task.body,
-              url: task.url,
-              createdAt: task.createdAt,
-              filedBy:
+            Effect.flatMap((task) =>
+              Effect.map(
                 task.author.kind === "agent" && task.author.environmentId === undefined
-                  ? task.author.threadId
-                  : null,
-            })),
+                  ? owningChat(ThreadId.make(task.author.threadId))
+                  : Effect.succeed(null),
+                (filedBy) => ({
+                  generation: task.generation,
+                  state: task.state,
+                  title: task.title,
+                  body: task.body,
+                  url: task.url,
+                  createdAt: task.createdAt,
+                  filedBy,
+                }),
+              ),
+            ),
             Effect.catchTags({ TaskNotFoundError: () => Effect.succeed(null) }),
             outside,
           ),
@@ -127,6 +148,7 @@ export const starter = Layer.effectDiscard(
     const tasks = yield* FactoryTasks.FactoryTasks;
     const settings = yield* ServerSettings.ServerSettingsService;
     const workflows = yield* Workflows.Workflows;
+    const threads = yield* ThreadManagement.ThreadManagementService;
     const enabledScopes = Effect.map(settings.getSettings, (all) =>
       Object.entries(all.factory.projects).flatMap(([id, project]) =>
         project.enabled ? [id] : [],
@@ -159,15 +181,43 @@ export const starter = Layer.effectDiscard(
       },
       (effect) => Effect.ignore(effect),
     );
+    /** A task's agents keep their threads across its rounds; they settle once the task ends. */
+    const settleSteps = Effect.fn("FactoryWorkflows.settleSteps")(
+      function* (task: FactoryTasks.Task) {
+        for (const run of yield* workflows.list({
+          tag: taskTag({ scope: task.scope, number: task.number }),
+        })) {
+          if (run.workflow !== FACTORY_WORKFLOW) continue;
+          const { steps } = yield* workflows.get(run.runId);
+          const local = steps.flatMap((step) =>
+            step.threadId !== null && step.environmentId === null ? [step.threadId] : [],
+          );
+          for (const threadId of new Set(local)) {
+            yield* threads
+              .settleThread({
+                threadId: ThreadId.make(threadId),
+                commandId: CommandId.make(`factory:settle:${run.runId}:${threadId}`),
+                byOwnAgent: false,
+              })
+              .pipe(Effect.ignore);
+          }
+        }
+      },
+      (effect) => Effect.ignore(effect),
+    );
     const changes = yield* tasks.subscribeChanges;
     const settingsChanges = yield* settings.subscribeChanges;
     yield* sweep;
     yield* changes.pipe(
       // A run that dropped its own task ends itself, and says why.
       Stream.runForEach(({ task, by }) =>
-        Effect.andThen(
-          task.state === "dropped" && by.kind !== "factory" ? cancelRuns(task) : Effect.void,
-          sweep,
+        Effect.all(
+          [
+            task.state === "dropped" && by.kind !== "factory" ? cancelRuns(task) : Effect.void,
+            task.state === "done" || task.state === "dropped" ? settleSteps(task) : Effect.void,
+            sweep,
+          ],
+          { discard: true },
         ),
       ),
       Effect.forkScoped,

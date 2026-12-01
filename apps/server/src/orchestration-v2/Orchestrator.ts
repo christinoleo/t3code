@@ -1720,6 +1720,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   subagents.some(
     (task) =>
       task.origin === "app_owned" &&
+      task.workflowOwned !== true &&
       task.childThreadId !== null &&
       isOrchestrationV2WorkActive(task.status),
   );
@@ -10363,7 +10364,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Parent run ${command.parentRunId} is not active.`,
         });
       }
-      if (yield* stopReachedRun(command, command.parentThreadId, parentRun.id)) {
+      if (
+        command.workflowRun === undefined &&
+        (yield* stopReachedRun(command, command.parentThreadId, parentRun.id))
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -10450,6 +10454,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         model: command.modelSelection.model,
         modelSelection: command.modelSelection,
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
+        ...(command.workflowRun === undefined ? {} : { workflowOwned: true as const }),
         status: "running",
         result: null,
         startedAt: now,
@@ -15104,6 +15109,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const task = updated?.type === "subagent.updated" ? updated.payload : recorded;
         if (
           task.origin !== "app_owned" ||
+          task.workflowOwned === true ||
           task.childThreadId === null ||
           !isOrchestrationV2WorkActive(task.status)
         )
@@ -15265,6 +15271,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !projection.subagents.some(
         (task) =>
           task.origin === "app_owned" &&
+          task.workflowOwned !== true &&
           (task.childThreadId !== null || task.remoteChild !== undefined),
       )
         ? Effect.void
@@ -15701,7 +15708,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
     }
     const cohort = input.parentRun?.delegatedCompletion;
+    // A workflow run reads its step's result itself; only the step's questions wake the parent.
     if (
+      input.task.workflowOwned === true ||
       input.parentRun === undefined ||
       input.parentProjection.thread.archivedAt !== null ||
       input.parentProjection.thread.deletedAt !== null ||

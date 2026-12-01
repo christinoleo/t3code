@@ -2485,21 +2485,169 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }),
   );
 
+  it.effect(
+    "a workflow run's step outlives its chat's stop, archive and delete, and wakes it for a question on any turn",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor.pipe(
+          Effect.flatMap((reactor) => reactor.start()),
+          Effect.provide(DelegatedTaskQuestionReactor.layer),
+        );
+        const parentThreadId = ThreadId.make("runtime-workflow-owned-chat");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-workflow-owned-create"),
+          threadId: parentThreadId,
+          projectId: ProjectId.make("runtime-workflow-owned-project"),
+          title: "Owns the run",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-workflow-owned-first"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("runtime-workflow-owned-first"),
+          text: "File the task.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const delegate = Effect.fnUntraced(function* (step: string) {
+          const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            createdBy: "system",
+            creationSource: "server",
+            commandId: CommandId.make(`runtime-workflow-owned-${step}`),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: `Do ${step}.`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "settled_only",
+            workflowRun: {
+              environmentId: EnvironmentId.make("environment-local"),
+              runId: "run-factory",
+              workflow: "factory",
+              step,
+            },
+          });
+          const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+          return tasks.find((task) => task.prompt === `Do ${step}.`)!;
+        });
+        // Delegated while the chat's turn still runs, as a run started from a chat can be.
+        const build = yield* delegate("build/0");
+        const buildThreadId = build.childThreadId!;
+        assert.isTrue(build.workflowOwned);
+
+        // The step's first turn ends, and the workflow sends a fix round on the same thread.
+        const firstTurn = (yield* orchestrator.getThreadProjection(buildThreadId)).runs[0]!;
+        yield* eventSink.write({
+          commandId: CommandId.make("runtime-workflow-owned-first-turn-done"),
+          events: [
+            {
+              id: EventId.make("runtime-workflow-owned-first-turn-done-event"),
+              type: "run.updated",
+              threadId: buildThreadId,
+              runId: firstTurn.id,
+              occurredAt: now,
+              payload: { ...firstTurn, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "system",
+          creationSource: "server",
+          commandId: CommandId.make("runtime-workflow-owned-fix"),
+          threadId: buildThreadId,
+          messageId: MessageId.make("runtime-workflow-owned-fix"),
+          text: "The reviewer asked for changes.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const fixTurn = (yield* orchestrator.getThreadProjection(buildThreadId)).runs[1]!;
+        // A live question no blocking delegate_task wait delivers: the chat is woken for it.
+        const requestId = RuntimeRequestId.make(`${buildThreadId}:request:fix`);
+        const woken = yield* eventSink.stream({ threadId: parentThreadId }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.commandId ===
+              CommandId.make(`server:delegated-task-question:${parentThreadId}:${requestId}`),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* seedPendingQuestion(
+          buildThreadId,
+          fixTurn.id,
+          { type: "live", providerSessionId: ProviderSessionId.make("runtime-workflow-owned") },
+          ":fix",
+        );
+        yield* Fiber.join(woken);
+
+        // Stop in the chat leaves the step running, and the run can still start its next step.
+        const stop = CommandId.make("runtime-workflow-owned-stop");
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: stop,
+          threadId: parentThreadId,
+        });
+        assert.notInclude(
+          (yield* outbox.listByCommandId(stop)).map((effect) => effect.request.type),
+          "delegated-tasks.stop",
+        );
+        const review = yield* delegate("review/0");
+        assert.isTrue(review.workflowOwned);
+
+        // Archive is not refused for a running step, and delete leaves the step's threads.
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("runtime-workflow-owned-archive"),
+          threadId: parentThreadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("runtime-workflow-owned-delete"),
+          threadId: parentThreadId,
+        });
+        for (const threadId of [buildThreadId, review.childThreadId!]) {
+          assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.deletedAt);
+        }
+      }),
+  );
+
   const seedPendingQuestion = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId | null,
     responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
+    // A later question on the same thread needs ids of its own.
+    suffix = "",
   ) {
     const eventSink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
-    const requestId = RuntimeRequestId.make(`${threadId}:request`);
-    const nodeId = NodeId.make(`${threadId}:node`);
-    const itemId = TurnItemId.make(`${threadId}:item`);
+    const requestId = RuntimeRequestId.make(`${threadId}:request${suffix}`);
+    const nodeId = NodeId.make(`${threadId}:node${suffix}`);
+    const itemId = TurnItemId.make(`${threadId}:item${suffix}`);
     yield* eventSink.write({
-      commandId: CommandId.make(`${threadId}:seed`),
+      commandId: CommandId.make(`${threadId}:seed${suffix}`),
       events: [
         {
-          id: EventId.make(`${threadId}:node-event`),
+          id: EventId.make(`${threadId}:node-event${suffix}`),
           type: "node.updated",
           threadId,
           nodeId,
@@ -2523,7 +2671,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:request-event`),
+          id: EventId.make(`${threadId}:request-event${suffix}`),
           type: "runtime-request.updated",
           threadId,
           nodeId,
@@ -2541,7 +2689,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         },
         {
-          id: EventId.make(`${threadId}:item-event`),
+          id: EventId.make(`${threadId}:item-event${suffix}`),
           type: "turn-item.updated",
           threadId,
           nodeId,

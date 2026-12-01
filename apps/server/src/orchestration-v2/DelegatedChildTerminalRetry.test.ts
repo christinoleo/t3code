@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -48,6 +49,8 @@ const runDelegation = (input: {
   readonly parentEndsFirst: boolean;
   readonly failRead?: (read: ParentRead) => Effect.Effect<boolean>;
   readonly failChildRunMessage?: boolean;
+  /** A workflow run's step: its result is the run's, so it never wakes the parent. */
+  readonly workflowRun?: boolean;
 }) =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(input.name);
@@ -224,9 +227,23 @@ const runDelegation = (input: {
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
-        completionWake: "always",
-        createdBy: "agent",
-        creationSource: "mcp",
+        ...(input.workflowRun === true
+          ? {
+              completionWake: "settled_only" as const,
+              workflowRun: {
+                environmentId: EnvironmentId.make("environment-local"),
+                runId: "run-factory",
+                workflow: "factory",
+                step: "review/0",
+              },
+              createdBy: "system" as const,
+              creationSource: "server" as const,
+            }
+          : {
+              completionWake: "always" as const,
+              createdBy: "agent" as const,
+              creationSource: "mcp" as const,
+            }),
       });
       const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
       const childThreadId = task.childThreadId!;
@@ -283,17 +300,20 @@ const runDelegation = (input: {
         yield* TestClock.adjust("30 seconds");
       }
 
-      assert.isFalse(armed, "the injected read failed once");
       const parent = yield* orchestrator.getThreadProjection(parentThreadId);
       const settled = parent.subagents.find((row) => row.id === task.id);
       assert.equal(settled?.status, "failed");
       assert.equal(settled?.result, childError);
-      assert.isTrue(
-        parent.messages.some(
-          (message) => message.delegatedCompletion?.taskIds.includes(task.id) === true,
-        ),
-        "the parent is woken with the child's failure",
+      const woken = parent.messages.some(
+        (message) => message.delegatedCompletion?.taskIds.includes(task.id) === true,
       );
+      if (input.workflowRun === true) {
+        assert.isFalse(woken, "a workflow run's step never wakes its chat with its result");
+        assert.equal(settled?.completionDelivery?.state, "disposed");
+        return;
+      }
+      assert.isFalse(armed, "the injected read failed once");
+      assert.isTrue(woken, "the parent is woken with the child's failure");
     }).pipe(Effect.provide(layerTest));
   });
 
@@ -317,6 +337,14 @@ it.effect("an idle parent is woken when its wake fails after the task settles", 
             Effect.map((records) => records.subagents.some((task) => task.result !== null)),
             Effect.orDie,
           ),
+  }),
+);
+
+it.effect("a workflow run's step that ends does not wake its idle chat", () =>
+  runDelegation({
+    name: "delegated-child-terminal-workflow-step",
+    parentEndsFirst: true,
+    workflowRun: true,
   }),
 );
 

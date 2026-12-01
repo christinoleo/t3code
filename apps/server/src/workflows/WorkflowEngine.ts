@@ -1366,6 +1366,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 subject: { kind: identity.kind, key: identity.key },
                 skippedTopLevel,
               })),
+          // A run about something else, such as the chat that owns it, that worked on the item.
+          ...(identity === undefined
+            ? []
+            : yield* store.runsWhere({
+                touched: { kind: identity.kind, key: identity.key },
+                skippedTopLevel,
+              })),
         ];
         found.push(
           ...[...new Map(rows.map((row) => [row.run_id, row])).values()]

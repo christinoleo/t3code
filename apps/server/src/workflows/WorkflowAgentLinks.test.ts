@@ -107,7 +107,6 @@ it.effect("starts a thread there by the project's folder, with the step's key as
     const options = {
       workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
       runtimeMode: "auto-accept-edits",
-      readOnly: true,
     } as const;
     const [turn, continued] = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -142,13 +141,7 @@ it.effect("starts a thread there by the project's folder, with the step's key as
       message: "Write the fix.",
       outputSchema: { type: "object" },
       clientRequestId: "workflow:k",
-      workflowRun: {
-        environmentId: "env-a",
-        runId: "run-1",
-        workflow: "fix",
-        step: "write",
-        readOnly: true,
-      },
+      workflowRun: { environmentId: "env-a", runId: "run-1", workflow: "fix", step: "write" },
     });
     // The link's own access is the ceiling, not a mode narrower than it.
     assert.equal(launch?.runtimeMode, "full-access");

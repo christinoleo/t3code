@@ -422,35 +422,6 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("refuses every issue write from a read-only workflow step, and still reads", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness([], undefined, (threadId) => ({
-        ...McpToolAccessTestkit.liveThreadShell(threadId, { interactionMode: "plan" }),
-        workflowRun: {
-          environmentId: EnvironmentId.make("environment-1"),
-          runId: "run-1",
-          workflow: "nightly",
-          step: "scan",
-          readOnly: true,
-        },
-      }));
-      const refused = { code: "capability_denied" };
-      expect(yield* Effect.flip(harness.call("create_issue", { title: "Build it" }))).toMatchObject(
-        refused,
-      );
-      expect(
-        yield* Effect.flip(harness.call("update_issue", { key: "7", labels: [] })),
-      ).toMatchObject(refused);
-      expect(
-        yield* Effect.flip(harness.call("comment_on_issue", { key: "7", body: "Approved." })),
-      ).toMatchObject(refused);
-      expect(
-        yield* Effect.flip(harness.call("set_issue_state", { key: "7", state: "closed" })),
-      ).toMatchObject(refused);
-      expect(yield* harness.call("read_issue", { key: "7" })).toMatchObject({ key: "7" });
-    }),
-  );
-
   it.effect("refuses a credential without the issues capability", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
