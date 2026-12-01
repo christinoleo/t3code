@@ -349,6 +349,8 @@ export class WorkflowStore extends Context.Service<
     readonly cancelsCutShort: (except: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     /** Ended runs whose parent still waits to hear of it. */
     readonly untold: Effect.Effect<ReadonlyArray<RunRow>>;
+    /** Runs that ended at or after `since`. */
+    readonly endedSince: (since: string) => Effect.Effect<ReadonlyArray<{ run_id: string }>>;
     readonly stepThread: (
       runId: string,
       name: string,
@@ -1250,6 +1252,10 @@ export const make = Effect.gen(function* () {
       CROSS JOIN workflow_runs c ON c.parent_run_id = w.run_id AND c.parent_wait = w.name
       WHERE w.signalled_at IS NULL AND c.ended_at IS NOT NULL
     `.pipe(Effect.orDie),
+    endedSince: (since) =>
+      sql<{ run_id: string }>`
+        SELECT run_id FROM workflow_runs WHERE ended_at IS NOT NULL AND ended_at >= ${since}
+      `.pipe(Effect.orDie),
     stepThread: Effect.fn("WorkflowStore.stepThread")(
       function* (runId, name, threadId, environment, turnId) {
         yield* write(

@@ -1324,6 +1324,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }),
   };
 
+  // A settle still being retried when the server stopped is taken up again.
+  if (registered.length > 0) {
+    const settleWindow = Duration.times(SETTLE_EVERY, SETTLE_TRIES);
+    const recentlyEnded = yield* store.endedSince(
+      DateTime.formatIso(DateTime.subtractDuration(yield* DateTime.now, settleWindow)),
+    );
+    yield* Effect.forEach(recentlyEnded, (row) => settleSteps(row.run_id), { discard: true });
+  }
+
   return Workflows.of({
     start,
     hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),

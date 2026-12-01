@@ -3650,6 +3650,30 @@ it.effect("a run's agent threads settle once it ends, and a refused settle is tr
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a settle cut off by a restart is taken up again by the next server", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        agents.refuseSettles(1);
+        const run = yield* workflows.start("chatOwned", { subjects: [] }, { idempotencyKey: "r" });
+        yield* agents.started(run.runId, "work/0");
+        yield* workflows.waitFor(run.runId, status("waiting"));
+        yield* workflows.cancel(run.runId, "Dropped.");
+        yield* Effect.sleep("1 second");
+        return run.runId;
+      }),
+    );
+    const refused = agents.settles.length;
+    yield* boot(Effect.sleep("1 second"));
+    assert.deepStrictEqual(
+      agents.settles.slice(refused).map((settle) => settle.attempt.startsWith(`${runId}:`)),
+      [true],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a run about a chat shows on that chat and on an issue it worked on", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
