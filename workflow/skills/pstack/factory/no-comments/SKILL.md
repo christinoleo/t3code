@@ -13,6 +13,13 @@ Defer to Comment Sicko's fresh perspective.
 
 Use the caller's files or diff. Otherwise use the current diff against the base branch, default `main`, including the working tree.
 
+## Durable comments
+
+A comment earns its place only when a reader touching the code a year from now would get it wrong without it, and refactoring (a clearer name, smaller function, or explicit type) cannot carry that meaning.
+
+- **Describe the code as it is now, never the diff.** Never write or keep change narration (`removed X`, `used to be Y`, `now handles Z`), PR or review references (`per review`, `fix for chunk N`, `addresses TICKET-123`), or dated/authored notes. Git history holds that.
+- **State a timeless why.** When a keep-list exception warrants a comment, keep it to one or two plain lines explaining the current constraint or external quirk, not how the code changed.
+
 ## Steps
 
 1. Delegate to a subagent (in T3 Code: `delegate_task`) that follows the `comment-sicko` skill. Pass the scope and tell it to use that skill. Do not restate its rules.
