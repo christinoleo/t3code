@@ -160,7 +160,10 @@ const make = Effect.gen(function* () {
       .getById(projectId)
       .pipe(Effect.mapError(failed("Could not read the project")));
     if (Option.isNone(project)) {
-      return yield* new WorkflowAgentError({ reason: `Project ${projectId} was not found.` });
+      return yield* new WorkflowAgentError({
+        reason: `Project ${projectId} was not found.`,
+        misconfigured: true,
+      });
     }
     const current = yield* settings.getSettings.pipe(
       Effect.mapError(failed("Could not read settings")),
@@ -176,6 +179,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(found)) {
       return yield* new WorkflowAgentError({
         reason: `No project is registered at ${project}.`,
+        misconfigured: true,
       });
     }
     return found.value.id;
@@ -305,6 +309,7 @@ const make = Effect.gen(function* () {
       if (input.project === undefined) {
         return yield* new WorkflowAgentError({
           reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
+          misconfigured: true,
         });
       }
       const projectId = yield* projectIdOf(input.project);
@@ -326,7 +331,8 @@ const make = Effect.gen(function* () {
             };
       if (modelSelection === undefined) {
         return yield* new WorkflowAgentError({
-          reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
+          reason: `Project ${input.project} has no default model. Set one in the project's settings, or give the agent step a \`model\`.`,
+          misconfigured: true,
         });
       }
       const runtimeMode = input.launch?.runtimeMode ?? defaults.defaultRuntimeMode;

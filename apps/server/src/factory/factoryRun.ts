@@ -198,8 +198,9 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
 
         /**
          * One agent's job to its result. A turn that died or never started is retried free, on the
-         * same thread once there is one; anything else asks Retry or Drop. A thread that is gone hands off to a
-         * new one, through a handoff written with the `handoff` skill.
+         * same thread once there is one; anything else, a misconfigured start included, asks Retry
+         * or Drop. A thread that is gone hands off to a new one, through a handoff written with the
+         * `handoff` skill.
          */
         const job = Effect.fn("factory.job")(function* <A, I>(
           label: string,
@@ -281,6 +282,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
           ].join("\n"),
         } satisfies AgentOptions<unknown, unknown> & AgentLaunch;
         const buildTimeout = budgets.buildTimeoutMinutes;
+        const reviewerModel = settings.reviewer ?? settings.builder;
 
         yield* move("building");
         const first = yield* job("build", {
@@ -329,7 +331,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
                 project: key.scope,
                 title: `${name} review: ${task.title}`,
                 issue,
-                ...(settings.reviewer === null ? {} : { model: settings.reviewer }),
+                ...(reviewerModel === null ? {} : { model: reviewerModel }),
                 workspace: { type: "worktree", baseRef: branch, startFromOrigin: true },
                 brief: [
                   `Use the \`maestro-reviewer\` skill to review ${pr} for ${name}: ${task.title}`,

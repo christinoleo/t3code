@@ -205,6 +205,7 @@ export const make = Effect.gen(function* () {
     if (input.project === undefined) {
       return yield* new WorkflowAgentError({
         reason: "An agent step needs a `project` to start in, or a `thread` to continue.",
+        misconfigured: true,
       });
     }
     const projectId = isProjectPath(input.project)

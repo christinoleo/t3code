@@ -28,9 +28,12 @@ import {
   type AgentModel,
   AgentResult,
   AgentTurn,
+  WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+
+const isAgentError = Schema.is(WorkflowAgentError);
 
 /** A thread an agent step ran in, to hand to a later step that should continue it. */
 export interface AgentThread {
@@ -69,8 +72,15 @@ export interface AgentOptions<A, I> extends AgentLaunch {
 /**
  * Why an agent step failed. `unstarted`, `died` and `stopped` happened to the agent; `timeout`
  * and `no-result` are its own doing: it ran out of time, or never gave a result that fit.
+ * `misconfigured` never started for a reason only a person can fix, such as a missing model.
  */
-export type AgentFailure = "unstarted" | "died" | "stopped" | "timeout" | "no-result";
+export type AgentFailure =
+  | "unstarted"
+  | "misconfigured"
+  | "died"
+  | "stopped"
+  | "timeout"
+  | "no-result";
 
 type Attempt<A> =
   | { readonly outcome: "done"; readonly value: A; readonly thread: AgentThread }
@@ -309,7 +319,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       onFailure === "pause"
         ? identity
         : Effect.catch((error) =>
-            Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
+            Effect.succeed<AgentTurn>({
+              threadId: "",
+              turnId: "",
+              failed: text(error),
+              ...(isAgentError(error) && error.misconfigured === true
+                ? { misconfigured: true }
+                : {}),
+            }),
           ),
     );
   /**
@@ -410,7 +427,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     // Counted from the step's first turn, so corrections do not buy more time.
     const startedAt = turn.startedAt;
     let problem = turn.failed === undefined ? "" : `the agent could not be started: ${turn.failed}`;
-    let cause: AgentFailure = turn.failed === undefined ? "no-result" : "unstarted";
+    let cause: AgentFailure =
+      turn.failed === undefined
+        ? "no-result"
+        : turn.misconfigured === true
+          ? "misconfigured"
+          : "unstarted";
     let died = false;
     for (let correction = 0; turn.failed === undefined; correction++) {
       const result = yield* ended(turn, startedAt, round, correction);

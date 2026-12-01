@@ -17,7 +17,7 @@ File from this chat, with `create_issue`. That makes this chat the owner. A task
 
 `factory_configure` with the project's id: `enabled: true` turns the factory and Workflows on and shows the project's T3 tasks in Issues. Set what matters for this work, and leave the rest at its default:
 
-- `builder` and `reviewer`: the models. Unset uses the project's default model. Pick a reviewer different from the builder.
+- `builder` and `reviewer`: the models. An unset builder uses the project's default model; an unset reviewer uses the builder's, else the project's default. Pick a reviewer different from the builder.
 - `checkCommand`: run on the PR merged into its base whenever the base moved since the review.
 - `mergeMethod`.
 - `budgets`: `fixRounds` (review rounds before the run asks Retry or Drop), `infraRetries` (free retries for a turn that died), and the build, review and checks timeouts. Time a worker spends waiting on a question does not count.
