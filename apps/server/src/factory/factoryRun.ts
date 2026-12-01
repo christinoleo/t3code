@@ -245,7 +245,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
           brief: [
             `Use the \`maestro-worker\` skill to build ${name}: ${task.title}`,
             `Task: ${task.url}`,
-            `Branch: \`${branch}\` on origin. Your worktree is on a local branch of its own, from origin/${MAIN}. Push with \`git push origin HEAD:${branch}\`, and open the pull request from \`${branch}\` against ${MAIN}.`,
+            `Branch: \`${branch}\` on origin. Your worktree is on a local branch of its own, from origin/${MAIN}. Push with \`git push origin HEAD:${branch}\`, and open the pull request from \`${branch}\` against ${MAIN} unless one is open.`,
             `Submit with \`t3_submit_output\`: the pull request's URL, or the keys of the tasks you split it into.`,
             ``,
             task.body,

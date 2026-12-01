@@ -30,10 +30,11 @@ export const runMergedCheck = <E>(
         ]).pipe(
           Effect.as(undefined),
           // Git names the files only on stdout, which a failed command's error may not carry.
-          Effect.catch(() =>
-            Effect.orElseSucceed(
+          // With no file in conflict the merge failed for another reason, which is not the branch's.
+          Effect.catch((failure) =>
+            Effect.flatMap(
               git(input.scratch, ["diff", "--name-only", "--diff-filter=U"]),
-              () => "",
+              (files) => (files === "" ? Effect.fail(failure) : Effect.succeed(files)),
             ),
           ),
         );
