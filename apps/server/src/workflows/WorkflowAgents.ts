@@ -125,6 +125,14 @@ export class WorkflowAgents extends Context.Service<
       sinceMillis: number,
     ) => Effect.Effect<PersonWait, WorkflowAgentError>;
     /**
+     * Settle the thread once its run has ended, however it ended. Fails while its turn is still
+     * stopping, so the engine tries again; `attempt` names this try, never reused after a refusal.
+     */
+    readonly settle?: (
+      thread: { readonly threadId: string; readonly environment?: string | undefined },
+      attempt: string,
+    ) => Effect.Effect<void, WorkflowAgentError>;
+    /**
      * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
      * to stop: the turn had already ended.
      */

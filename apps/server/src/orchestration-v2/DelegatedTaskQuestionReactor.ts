@@ -197,12 +197,17 @@ const make = Effect.gen(function* () {
       const task = parent.subagents.find(
         (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
       );
-      if (
-        task === undefined ||
-        parent.thread.archivedAt !== null ||
-        parent.thread.deletedAt !== null
-      ) {
-        return;
+      if (task === undefined || parent.thread.deletedAt !== null) return;
+      if (parent.thread.archivedAt !== null) {
+        // Archive leaves a workflow run's step running, so its chat comes back to hear its question.
+        if (task.workflowOwned !== true) return;
+        yield* engine.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make(
+            `server:delegated-task-question-unarchive:${parentThreadId}:${event.payload.id}`,
+          ),
+          threadId: parentThreadId,
+        });
       }
       // A blocking delegate_task wait delivers the question itself. A workflow run's step has none,
       // whichever turn of its thread asks.

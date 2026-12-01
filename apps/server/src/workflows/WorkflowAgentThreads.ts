@@ -461,6 +461,22 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("Could not read the thread's questions")));
       return personWaitOf(records.runtimeRequests, sinceMillis, yield* Clock.currentTimeMillis);
     }),
+    settle: Effect.fn("WorkflowAgentThreads.settle")(function* (thread, attempt) {
+      // A linked environment settles its own threads.
+      if (elsewhere(thread.environment) !== undefined) return;
+      const threadId = ThreadId.make(thread.threadId);
+      const shell = yield* threads
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError(failed("Could not read the step's thread")));
+      if (shell === null || shell.deletedAt !== null || shell.settledOverride === "settled") return;
+      yield* threads
+        .settleThread({
+          threadId,
+          commandId: CommandId.make(`workflow:settle:${thread.threadId}:${attempt}`),
+          byOwnAgent: false,
+        })
+        .pipe(Effect.mapError(failed("Could not settle the step's thread")));
+    }),
     interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target) {
       const environment = elsewhere(target.environment);
       if (environment !== undefined)
@@ -495,6 +511,9 @@ const make = Effect.gen(function* () {
     }),
     personWait: Effect.fnUntraced(function* (thread, sinceMillis) {
       return yield* withoutRoutineSpans(agents.personWait!(thread, sinceMillis));
+    }),
+    settle: Effect.fnUntraced(function* (thread, attempt) {
+      return yield* withoutRoutineSpans(agents.settle!(thread, attempt));
     }),
     interrupt: Effect.fnUntraced(function* (target) {
       return yield* withoutRoutineSpans(agents.interrupt(target));

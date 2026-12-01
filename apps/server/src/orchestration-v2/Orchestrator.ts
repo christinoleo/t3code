@@ -1716,6 +1716,13 @@ const nativeSubagentRef = (subagent: OrchestrationV2Subagent): DyingNativeSubage
   providerInstanceId: subagent.providerInstanceId,
 });
 
+/**
+ * A workflow run's step on the run of the chat it works for: handed off to the run, so the chat
+ * holds no work for it and does not read as busy while the step runs.
+ */
+const onChatRun = <Status extends string>(workflowOwned: boolean, status: Status) =>
+  workflowOwned && isOrchestrationV2WorkActive(status as never) ? ("completed" as const) : status;
+
 const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subagent>) =>
   subagents.some(
     (task) =>
@@ -10470,7 +10477,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         parentNodeId: command.parentNodeId,
         rootNodeId: parentRun.rootNodeId,
         kind: "subagent",
-        status: "running",
+        status: onChatRun(command.workflowRun !== undefined, "running"),
         countsForRun: false,
         providerThreadId: null,
         providerTurnId: null,
@@ -10491,7 +10498,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nativeItemRef: null,
         parentItemId: null,
         ordinal: yield* nextTurnItemOrdinal(parentProjection),
-        status: "running",
+        status: onChatRun(command.workflowRun !== undefined, "running"),
         title: command.title ?? taskTitle,
         startedAt: now,
         completedAt: null,
@@ -10761,7 +10768,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parentNodeId: owner.rootNodeId,
       rootNodeId: owner.rootNodeId,
       kind: "subagent",
-      status: task.status,
+      status: onChatRun(task.workflowOwned === true, task.status),
       countsForRun: false,
       providerThreadId: run.providerThreadId,
       providerTurnId: null,
@@ -10781,7 +10788,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeItemRef: null,
       parentItemId: null,
       ordinal: yield* nextTurnItemOrdinal(parent),
-      status: task.status,
+      status: onChatRun(task.workflowOwned === true, task.status),
       title: child.title,
       startedAt: now,
       completedAt: null,
@@ -16033,7 +16040,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 {
                   ...scope,
                   type: "node.updated" as const,
-                  payload: { ...node, status, completedAt: null },
+                  payload: {
+                    ...node,
+                    status: onChatRun(task.workflowOwned === true, status),
+                    completedAt: null,
+                  },
                 },
               ]),
           ...(item === undefined
@@ -16042,7 +16053,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 {
                   ...scope,
                   type: "turn-item.updated" as const,
-                  payload: { ...item, status, completedAt: null, updatedAt: now },
+                  payload: {
+                    ...item,
+                    status: onChatRun(task.workflowOwned === true, status),
+                    completedAt: null,
+                    updatedAt: now,
+                  },
                 },
               ]),
         ]);

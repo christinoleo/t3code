@@ -26,7 +26,7 @@ import {
 import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
 import { unavailable, WorkflowForge } from "../workflows/WorkflowForge.ts";
 import * as Workflows from "../workflows/Workflows.ts";
-import { FACTORY_WORKFLOW, type FactoryDeps, makeFactoryRun } from "./factoryRun.ts";
+import { FACTORY_WORKFLOW, type FactoryDeps, makeFactoryRun, taskIssue } from "./factoryRun.ts";
 
 type Started = Parameters<WorkflowAgents["Service"]["start"]>[0];
 /** How the turn of a step ends, by its key past the run id, such as `build/0/0`. */
@@ -350,5 +350,26 @@ it.effect("a split into no tasks is not accepted as a result", () =>
     );
     assert.deepStrictEqual([done.status, done.result], ["completed", "split into T3-2"]);
     assert.include(setup.starts[1]?.input.prompt, "does not fit");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run stuck before its builder starts still shows on the task's issue", () =>
+  Effect.gen(function* () {
+    const setup = world(() => "unstartable");
+    yield* run(setup, (workflows) =>
+      Effect.gen(function* () {
+        const { runId } = yield* startRun(workflows);
+        const question = yield* answer(workflows, runId, "Retry");
+        const about = yield* workflows.about({
+          subject: "https://app.t3.codes/issues?scope=app&key=1",
+          issue: taskIssue({ scope: "app", number: 1 }),
+        });
+        assert.deepStrictEqual(
+          about.runs.map((found) => found.runId),
+          [runId],
+        );
+        assert.equal(question.kind, "stuck");
+      }),
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -93,6 +93,9 @@ const END_TRIES = 5;
 const END_AFTER = ["5 minutes", "20 minutes", "80 minutes", "5 hours"] as const;
 // An ended run's engine journal only answers replays that will not come; the run's own rows stay.
 const PRUNE_AFTER = Duration.hours(1);
+// A turn being stopped takes seconds; one that never stops is given up after an hour.
+const SETTLE_EVERY = Duration.seconds(5);
+const SETTLE_TRIES = 720;
 const PRUNE_BATCH = 100;
 // Skipped runs deleted per sweep, small enough that the writer lock is never held for long.
 const SKIPPED_PRUNE_BATCH = 500;
@@ -1186,10 +1189,42 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     return woken;
   });
   /** Tell the run that invoked this one, if one did, how it ended. */
+  // A run's agent threads are its own until it ends, however it ends; then they settle. A turn
+  // still stopping refuses the settle, so it is tried again, each time as a new attempt.
+  const settling = new Set<string>();
+  const settleSteps = Effect.fn("WorkflowEngine.settleSteps")(function* (runId: string) {
+    const settle = agents.settle;
+    if (settle === undefined || settling.has(runId)) return;
+    settling.add(runId);
+    const threads = new Map(
+      (yield* store.steps(runId)).flatMap((step) =>
+        step.thread_id === null
+          ? []
+          : [[step.thread_id, step.environment_id ?? undefined] as const],
+      ),
+    );
+    yield* Effect.forEach(
+      threads,
+      ([threadId, environment]) => {
+        let attempt = 0;
+        return Effect.suspend(() =>
+          plain(settle)({ threadId, environment }, `${runId}:${++attempt}`),
+        ).pipe(
+          Effect.retry({ times: SETTLE_TRIES, schedule: Schedule.spaced(SETTLE_EVERY) }),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not settle a workflow run's agent thread", { runId, cause }),
+          ),
+        );
+      },
+      { discard: true, concurrency: "unbounded" },
+    ).pipe(Effect.ensuring(Effect.sync(() => settling.delete(runId))), Effect.forkIn(scope));
+  });
+
   const ended = Effect.fn("WorkflowEngine.ended")(function* (runId: string) {
     const row = yield* store.run(runId);
-    if (row === undefined || row.parent_run_id === null || row.parent_wait === null) return;
-    if (row.ended_at === null) return;
+    if (row === undefined || row.ended_at === null) return;
+    yield* settleSteps(runId);
+    if (row.parent_run_id === null || row.parent_wait === null) return;
     yield* signal(
       { runId: row.parent_run_id, wait: row.parent_wait },
       {

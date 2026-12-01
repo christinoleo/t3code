@@ -455,9 +455,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadImportProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
-  FactoryWorkflows.starter.pipe(
-    Layer.provide(Layer.merge(layerWorkflowsProvided, layerThreadManagementProvided)),
-  ),
+  FactoryWorkflows.starter.pipe(Layer.provide(layerWorkflowsProvided)),
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,

@@ -1,12 +1,19 @@
 // One durable run per task: build, wait for checks, review, check the merge, merge. Judgment
 // lives in the worker and reviewer skills; their questions to Leo are their own, in their chats.
-import { FactoryProjectSettings, TaskState } from "@t3tools/contracts";
+import {
+  FactoryProjectSettings,
+  IssueTrackerKind,
+  ProjectId,
+  TASK_TRACKER_KIND,
+  TaskState,
+} from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { pullRequests } from "../workflows/forgeApi.ts";
+import { issueReference, noteReference } from "../workflows/runReferences.ts";
 import { step, stop, subject, tags, title, workflow } from "../workflows/workflow.ts";
 import { agent, type AgentOptions, type AgentThread, ask } from "../workflows/workflowAgent.ts";
 import type { AgentLaunch } from "../workflows/WorkflowAgents.ts";
@@ -85,6 +92,14 @@ const taskBranch = (key: TaskKey, createdAt: string) =>
   `factory/${displayKey(key.number)}-${Date.parse(createdAt).toString(36)}${key.generation === 0 ? "" : `-g${key.generation}`}`;
 
 const minutes = (value: number) => Duration.minutes(value);
+/** The task as an issue of its project's `t3` tracker, as its issue view names it. */
+export const taskIssue = (key: Pick<TaskKey, "scope" | "number">) => ({
+  projectId: ProjectId.make(key.scope),
+  tracker: IssueTrackerKind.make(TASK_TRACKER_KIND),
+  host: TASK_TRACKER_KIND,
+  scope: key.scope,
+  key: String(key.number),
+});
 /** Finds a task's runs whatever their subject. */
 export const taskTag = (key: Pick<TaskKey, "scope" | "number">) =>
   `task:${key.scope}:${key.number}`;
@@ -102,7 +117,14 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
     },
     (key, run) =>
       Effect.gen(function* () {
-        const task = yield* step("task", { returns: Schema.NullOr(TaskFacts) }, deps.task(key));
+        // The task's issue view lists the run from its start, whatever the run is about.
+        const task = yield* step(
+          "task",
+          { returns: Schema.NullOr(TaskFacts) },
+          Effect.tap(deps.task(key), (facts) =>
+            facts === null ? Effect.void : noteReference(issueReference(taskIssue(key))),
+          ),
+        );
         if (task === null || task.generation !== key.generation || task.state !== "ready") {
           return yield* stop("The task was gone, revived or no longer Ready.");
         }

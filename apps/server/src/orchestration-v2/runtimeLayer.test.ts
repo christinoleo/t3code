@@ -2425,6 +2425,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         });
         const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
         const childThreadId = task.childThreadId!;
+        // The chat that filed the task is idle: the step it works for is the run's, not its turn's.
+        const chat = yield* orchestrator.getThreadShell(parentThreadId);
+        assert.deepEqual(
+          [chat?.status, chat?.activeRunId, chat?.pendingBackgroundTasks ?? []],
+          ["completed", null, []],
+        );
         const child = yield* orchestrator.getThreadProjection(childThreadId);
         assert.deepEqual(
           [child.thread.lineage.parentThreadId, child.thread.lineage.relationshipToParent],
@@ -2634,6 +2640,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           commandId: CommandId.make("runtime-workflow-owned-archive"),
           threadId: parentThreadId,
         });
+        // A question from a step of an archived chat brings the chat back, and wakes it.
+        const reviewThreadId = review.childThreadId!;
+        const reviewRun = (yield* orchestrator.getThreadProjection(reviewThreadId)).runs[0]!;
+        const archivedRequestId = RuntimeRequestId.make(`${reviewThreadId}:request`);
+        const archivedWoken = yield* eventSink.stream({ threadId: parentThreadId }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.commandId ===
+              CommandId.make(
+                `server:delegated-task-question:${parentThreadId}:${archivedRequestId}`,
+              ),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* seedPendingQuestion(reviewThreadId, reviewRun.id, { type: "message" });
+        yield* Fiber.join(archivedWoken);
+        assert.isNull((yield* orchestrator.getThreadProjection(parentThreadId)).thread.archivedAt);
         yield* orchestrator.dispatch({
           type: "thread.delete",
           commandId: CommandId.make("runtime-workflow-owned-delete"),

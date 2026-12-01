@@ -87,7 +87,7 @@ function makeParentThread(): OrchestrationV2AppThread {
   };
 }
 
-it("resets a subagent child's snooze, title job and remote delegation but keeps its workspace and tools", () => {
+it("resets a subagent child's snooze, title job, remote delegation and workflow step but keeps its workspace and tools", () => {
   const parentThread: OrchestrationV2AppThread = {
     ...makeParentThread(),
     titleRegeneration: { requestId: CommandId.make("command:parent-title"), startedAt: snoozedAt },
@@ -96,6 +96,12 @@ it("resets a subagent child's snooze, title job and remote delegation but keeps 
       environmentId: EnvironmentId.make("linked-environment"),
       threadId: ThreadId.make("linked-parent"),
       title: "Linked parent",
+    },
+    workflowRun: {
+      environmentId: EnvironmentId.make("environment"),
+      runId: "run-factory",
+      workflow: "factory",
+      step: "build/0",
     },
   };
   const childProviderThreadId = ProviderThreadId.make("provider-thread:subagent-awake-child");
@@ -117,6 +123,7 @@ it("resets a subagent child's snooze, title job and remote delegation but keeps 
   assert.isNull(childThread.snoozedAt);
   assert.isNull(childThread.titleRegeneration);
   assert.isUndefined(childThread.delegatedFrom);
+  assert.isUndefined(childThread.workflowRun);
   assert.equal(childThread.projectId, parentThread.projectId);
   assert.equal(childThread.runtimeMode, parentThread.runtimeMode);
   assert.equal(childThread.interactionMode, parentThread.interactionMode);

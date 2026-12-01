@@ -629,6 +629,8 @@ const fakeAgents = () => {
   let threads = 0;
   let refusals = 0;
   let personWait = { open: false, waitedMs: 0 };
+  const settles: Array<{ readonly threadId: string; readonly attempt: string }> = [];
+  let settleRefusals = 0;
   const unreadable = new Set<string>();
   const unanswered = new Set<string>();
   const unstartable = new Set<string>();
@@ -678,6 +680,14 @@ const fakeAgents = () => {
         return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
       },
       personWait: () => Effect.sync(() => personWait),
+      // A turn still stopping refuses the settle; each refusal uses up one.
+      settle: (thread, attempt) =>
+        Effect.suspend(() => {
+          settles.push({ threadId: thread.threadId, attempt });
+          return settleRefusals-- > 0
+            ? Effect.fail(new WorkflowAgentError({ reason: "its turn is still stopping" }))
+            : Effect.void;
+        }),
       // Counted per try, so a retry of the same stop uses up a refusal too.
       interrupt: (thread) =>
         Effect.gen(function* () {
@@ -705,6 +715,11 @@ const fakeAgents = () => {
     /** The turn of `runId` with this key cannot be started. */
     unstartable: (runId: string, key: string) => {
       unstartable.add(`${runId}/${key}`);
+    },
+    settles,
+    /** Turns down the next `count` settles. */
+    refuseSettles: (count: number) => {
+      settleRefusals = count;
     },
     /** What every thread has waited on a person so far, and whether a question is open. */
     waitOnPerson: (wait: { readonly open: boolean; readonly waitedMs: number }) => {
@@ -3594,6 +3609,42 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run's agent threads settle once it ends, and a refused settle is tried again", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const settledFor = (runId: string) =>
+          agents.settles.filter((settle) => settle.attempt.startsWith(`${runId}:`));
+        const done = yield* workflows.start("chatOwned", { subjects: [] }, { idempotencyKey: "d" });
+        const work = yield* agents.started(done.runId, "work/0");
+        yield* agents.end(done.runId, "work/0", {});
+        assert.deepStrictEqual(settledFor(done.runId), []);
+        yield* agents.started(done.runId, "again/0");
+        yield* agents.end(done.runId, "again/0", {});
+        yield* workflows.waitFor(done.runId, status("completed"));
+        yield* Effect.sleep("1 second");
+        assert.deepStrictEqual(
+          settledFor(done.runId).map((settle) => settle.threadId),
+          [work.thread ?? "thread-1"],
+        );
+
+        // Cancelled mid-turn: the settle is refused while the turn stops, then tried anew.
+        agents.refuseSettles(1);
+        const cut = yield* workflows.start("chatOwned", { subjects: [] }, { idempotencyKey: "c" });
+        yield* agents.started(cut.runId, "work/0");
+        yield* workflows.waitFor(cut.runId, status("waiting"));
+        yield* workflows.cancel(cut.runId, "Dropped.");
+        yield* Effect.sleep("10 seconds");
+        const attempts = settledFor(cut.runId).map((settle) => settle.attempt);
+        assert.equal(attempts.length, 2);
+        assert.notEqual(attempts[0], attempts[1]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
