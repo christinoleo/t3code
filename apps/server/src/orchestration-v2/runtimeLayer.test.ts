@@ -2347,6 +2347,144 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect(
+    "a workflow step delegated for an idle chat wakes it with its question, and the answer resumes the step's thread",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        // Started as server.ts starts it, so its wakes come from its own event stream.
+        yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor.pipe(
+          Effect.flatMap((reactor) => reactor.start()),
+          Effect.provide(DelegatedTaskQuestionReactor.layer),
+        );
+        const parentThreadId = ThreadId.make("runtime-workflow-step-filer");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-workflow-step-filer-create"),
+          threadId: parentThreadId,
+          projectId: ProjectId.make("runtime-workflow-step-project"),
+          title: "Filed the task",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("runtime-workflow-step-filer-first"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("runtime-workflow-step-filer-first"),
+          text: "File the task.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        // The chat that filed the task has long finished its turn.
+        yield* eventSink.write({
+          commandId: CommandId.make("runtime-workflow-step-filer-done"),
+          events: [
+            {
+              id: EventId.make("runtime-workflow-step-filer-done-event"),
+              type: "run.updated",
+              threadId: parentThreadId,
+              runId: parentRun.id,
+              occurredAt: now,
+              payload: { ...parentRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "system",
+          creationSource: "server",
+          commandId: CommandId.make("runtime-workflow-step-build"),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: "Use the maestro-worker skill to build T3-1.",
+          title: "T3-1 build",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "settled_only",
+          workflowRun: {
+            environmentId: EnvironmentId.make("environment-local"),
+            runId: "run-factory",
+            workflow: "factory",
+            step: "build/0",
+          },
+          outputSchema: { type: "object" },
+        });
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+        const childThreadId = task.childThreadId!;
+        const child = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.deepEqual(
+          [child.thread.lineage.parentThreadId, child.thread.lineage.relationshipToParent],
+          [parentThreadId, "subagent"],
+        );
+        assert.equal(child.thread.workflowRun?.step, "build/0");
+
+        const requestId = RuntimeRequestId.make(`${childThreadId}:request`);
+        const wakeMessageId = MessageId.make(
+          `message:delegated-task-question:${parentThreadId}:${requestId}`,
+        );
+        const woken = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "message.updated" && event.payload.id === wakeMessageId,
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        yield* seedPendingQuestion(childThreadId, child.runs[0]!.id, { type: "message" });
+        const [wake] = yield* Fiber.join(woken);
+        assert.include(
+          wake?.type === "message.updated" ? wake.payload.text : "",
+          `t3_pending_request action read, threadId ${childThreadId}, and requestId ${requestId}`,
+        );
+
+        // A question its agent can only get answered by message ended the step's turn.
+        const childRun = child.runs[0]!;
+        yield* eventSink.write({
+          commandId: CommandId.make("runtime-workflow-step-turn-done"),
+          events: [
+            {
+              id: EventId.make("runtime-workflow-step-turn-done-event"),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: childRun.id,
+              occurredAt: now,
+              payload: { ...childRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        // What t3_pending_request respond sends for the parent.
+        const answer = CommandId.make("runtime-workflow-step-answer");
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: answer,
+          threadId: childThreadId,
+          requestId,
+          answers: { color: "Blue", sizes: [], note: "" },
+        });
+        const answered = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.equal(answered.runtimeRequests[0]?.status, "resolved");
+        assert.equal(answered.runs.length, 2);
+        assert.deepEqual(
+          (yield* outbox.listByCommandId(answer)).map((effect) => effect.request.type),
+          ["provider-turn.start"],
+        );
+      }),
+  );
+
   const seedPendingQuestion = Effect.fnUntraced(function* (
     threadId: ThreadId,
     runId: RunId | null,

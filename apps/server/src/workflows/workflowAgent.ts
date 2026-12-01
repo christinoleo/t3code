@@ -8,6 +8,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Activity, DurableDeferred } from "effect/workflow";
 
+import { WorkflowReferenceKind } from "@t3tools/contracts";
+
 import { checkOptions } from "./options.ts";
 import { stepReferences } from "./runReferences.ts";
 import {
@@ -277,9 +279,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
+  // A run about a chat is that chat's: each new thread it starts is the chat's delegated task.
+  const owner = Effect.map(run.store.run(run.runId), (row) => {
+    const about = row?.subject_json == null ? undefined : WorkflowStore.subjectOf(row.subject_json);
+    return about?.kind === WorkflowReferenceKind.thread ? about.key : undefined;
+  });
   const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
-    agents
-      .start({
+    Effect.flatMap(thread === undefined ? owner : Effect.undefined, (parent) =>
+      agents.start({
         key: `${run.runId}/${name}/${key}`,
         origin: { runId: run.runId, workflow: run.workflow, step: name },
         title: options.title ?? `${run.workflow}: ${name}`,
@@ -292,28 +299,23 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         environment: thread === undefined ? options.environment : thread.environment,
         thread: thread?.threadId,
         issue: options.issue,
-      })
-      .pipe(
-        Effect.provideContext(touches),
-        Effect.tap((turn) =>
-          run.store.stepThread(
-            run.runId,
-            name,
-            turn.threadId,
-            turn.environment ?? null,
-            turn.turnId,
+        parent,
+      }),
+    ).pipe(
+      Effect.provideContext(touches),
+      Effect.tap((turn) =>
+        run.store.stepThread(run.runId, name, turn.threadId, turn.environment ?? null, turn.turnId),
+      ),
+      Effect.flatMap((turn) =>
+        Effect.map(Clock.currentTimeMillis, (startedAt): AgentTurn => ({ ...turn, startedAt })),
+      ),
+      // No machine, no project, no link: for a step that takes failure as an answer, that is one.
+      onFailure === "pause"
+        ? identity
+        : Effect.catch((error) =>
+            Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
           ),
-        ),
-        Effect.flatMap((turn) =>
-          Effect.map(Clock.currentTimeMillis, (startedAt): AgentTurn => ({ ...turn, startedAt })),
-        ),
-        // No machine, no project, no link: for a step that takes failure as an answer, that is one.
-        onFailure === "pause"
-          ? identity
-          : Effect.catch((error) =>
-              Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
-            ),
-      );
+    );
   /**
    * The turn's result. The engine watches the turn outside the run and wakes the run once it
    * ends, so an engine that stops while an agent works is not held up by it.

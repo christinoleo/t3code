@@ -15,7 +15,7 @@ import { BuiltInWorkflows } from "../workflows/builtIn.ts";
 import { text } from "../workflows/workflow.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
-import { FACTORY_WORKFLOW, FactoryStepError, MAIN, makeFactoryRun } from "./factoryRun.ts";
+import { FACTORY_WORKFLOW, FactoryStepError, MAIN, makeFactoryRun, taskTag } from "./factoryRun.ts";
 import { runMergedCheck } from "./mergedCheck.ts";
 
 const baseRef = `refs/remotes/origin/${MAIN}`;
@@ -62,6 +62,10 @@ export const layer = Layer.effect(
               body: task.body,
               url: task.url,
               createdAt: task.createdAt,
+              filedBy:
+                task.author.kind === "agent" && task.author.environmentId === undefined
+                  ? task.author.threadId
+                  : null,
             })),
             Effect.catchTags({ TaskNotFoundError: () => Effect.succeed(null) }),
             outside,
@@ -145,7 +149,9 @@ export const starter = Layer.effectDiscard(
     );
     const cancelRuns = Effect.fn("FactoryWorkflows.cancelRuns")(
       function* (task: FactoryTasks.Task) {
-        for (const run of yield* workflows.list({ subject: task.url })) {
+        for (const run of yield* workflows.list({
+          tag: taskTag({ scope: task.scope, number: task.number }),
+        })) {
           if (run.workflow !== FACTORY_WORKFLOW) continue;
           if (["completed", "stopped", "skipped", "cancelled"].includes(run.status)) continue;
           yield* workflows.cancel(run.runId, "Its task was dropped.");

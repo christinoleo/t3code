@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { pullRequests } from "../workflows/forgeApi.ts";
-import { step, stop, subject, title, workflow } from "../workflows/workflow.ts";
+import { step, stop, subject, tags, title, workflow } from "../workflows/workflow.ts";
 import { agent, type AgentOptions, type AgentThread, ask } from "../workflows/workflowAgent.ts";
 import type { AgentLaunch } from "../workflows/WorkflowAgents.ts";
 
@@ -30,6 +30,8 @@ export const TaskFacts = Schema.Struct({
   body: Schema.String,
   url: Schema.String,
   createdAt: Schema.String,
+  /** The chat here that filed the task, whose subagents its agents are. */
+  filedBy: Schema.NullOr(Schema.String),
 });
 export type TaskFacts = typeof TaskFacts.Type;
 
@@ -83,6 +85,9 @@ const taskBranch = (key: TaskKey, createdAt: string) =>
   `factory/${displayKey(key.number)}-${Date.parse(createdAt).toString(36)}${key.generation === 0 ? "" : `-g${key.generation}`}`;
 
 const minutes = (value: number) => Duration.minutes(value);
+/** Finds a task's runs whatever their subject. */
+export const taskTag = (key: Pick<TaskKey, "scope" | "number">) =>
+  `task:${key.scope}:${key.number}`;
 
 export const makeFactoryRun = (deps: FactoryDeps) =>
   workflow(
@@ -103,7 +108,9 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
         }
         const name = displayKey(key.number);
         yield* title(`${name}: ${task.title}`);
-        yield* subject(task.url);
+        // The chat that filed the task owns the run: its agents are that chat's subagents.
+        yield* subject(task.filedBy === null ? task.url : { threadId: task.filedBy });
+        yield* tags([taskTag(key)]);
         const settings = yield* step(
           "settings",
           { returns: FactoryProjectSettings },

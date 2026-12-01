@@ -56,6 +56,7 @@ const world = (script: Script) => {
         body: "## Why\nIt is slow.",
         url: "https://app.t3.codes/issues?scope=app&key=1",
         createdAt: CREATED_AT,
+        filedBy: "thread-filer",
       }),
     move: (_key, to, _runId, reason) =>
       Effect.sync(() => {
@@ -187,6 +188,11 @@ it.effect("builds, waits for checks, reviews, merges and marks the task Done", (
     assert.include(
       build?.input.prompt,
       `git push origin HEAD:factory/T3-1-${Date.parse(CREATED_AT).toString(36)}`,
+    );
+    // The run is about the chat that filed the task, so its agents are that chat's tasks.
+    assert.deepStrictEqual(
+      [build?.input.parent, review?.input.parent],
+      ["thread-filer", "thread-filer"],
     );
     assert.equal(review?.step, "review/0/0/0");
     assert.include(review?.input.prompt, "`maestro-reviewer` skill");

@@ -864,6 +864,16 @@ const about = workflow(
     yield* wait("go", { returns: Schema.String });
   }),
 );
+/** An agent's job, then one more turn on its thread, in a run about whatever it is given. */
+const chatOwned = workflow(
+  "chatOwned",
+  { version: 1, payload: Schema.Struct({ subjects: Schema.Array(Schema.Json) }) },
+  Effect.fn(function* (payload) {
+    for (const value of payload.subjects) yield* subject(value as SubjectInput);
+    const first = yield* agent("work", { brief: "Work.", project: "p1" });
+    yield* agent("again", { brief: "Again.", thread: first.thread });
+  }),
+);
 const aboutFinder = workflow(
   "aboutFinder",
   {
@@ -1050,6 +1060,7 @@ const harness = Effect.fnUntraced(function* (store?: typeof WorkflowStore.layer)
     ...pooled,
     about,
     aboutFinder,
+    chatOwned,
   ];
   const engineOf = (registered: typeof all) =>
     WorkflowEngine.layer(registered, store).pipe(
@@ -3565,6 +3576,40 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
         );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a run about a chat starts its agents as that chat's tasks, and no other run does", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const parents = [];
+        for (const [key, subjects] of [
+          ["chat", [{ threadId: "chat-1" }]],
+          ["issue", ["https://github.com/me/app/issues/3"]],
+          ["none", []],
+        ] as const) {
+          const { runId } = yield* workflows.start(
+            "chatOwned",
+            { subjects },
+            { idempotencyKey: key },
+          );
+          const first = yield* agents.started(runId, "work/0");
+          yield* agents.end(runId, "work/0", {});
+          const again = yield* agents.started(runId, "again/0");
+          yield* agents.end(runId, "again/0", {});
+          yield* workflows.waitFor(runId, status("completed", "paused"));
+          parents.push([key, first.parent, again.parent]);
+        }
+        assert.deepStrictEqual(parents, [
+          ["chat", "chat-1", undefined],
+          ["issue", undefined, undefined],
+          ["none", undefined, undefined],
+        ]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

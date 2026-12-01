@@ -3920,6 +3920,13 @@ export const OrchestrationV2Command = Schema.Union([
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     createdAt: Schema.optional(Schema.DateTimeUtc),
+    /**
+     * A workflow's agent step delegated by the server for a chat that may be idle: the task
+     * joins the parent's latest run even after it ended, and its child is the step's thread.
+     */
+    workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    /** Asks the child's first run for a result as data matching this JSON Schema. */
+    outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.wake-policy"),

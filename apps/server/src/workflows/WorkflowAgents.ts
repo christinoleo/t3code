@@ -99,6 +99,11 @@ export class WorkflowAgents extends Context.Service<
       readonly thread: string | undefined;
       /** An issue the thread is about, which it is linked to. */
       readonly issue?: IssueAddress | undefined;
+      /**
+       * A chat on this server the new thread works for, as its delegated task: it shows under
+       * that chat, and its questions wake it. Ignored when the chat is gone or in another project.
+       */
+      readonly parent?: string | undefined;
       /** How a new thread starts. Refused with `thread`, which keeps how it started. */
       readonly launch?: AgentLaunch | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
