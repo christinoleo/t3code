@@ -127,9 +127,15 @@ export class WorkflowAgents extends Context.Service<
     /**
      * Settle the thread once its run has ended, however it ended. Fails while its turn is still
      * stopping, so the engine tries again; `attempt` names this try, never reused after a refusal.
+     * A thread someone has pinned, or taken further than `turnId`, the run's last turn on it, is
+     * theirs now and is left alone.
      */
     readonly settle?: (
-      thread: { readonly threadId: string; readonly environment?: string | undefined },
+      thread: {
+        readonly threadId: string;
+        readonly environment?: string | undefined;
+        readonly turnId?: string | undefined;
+      },
       attempt: string,
     ) => Effect.Effect<void, WorkflowAgentError>;
     /**

@@ -469,6 +469,8 @@ const make = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.mapError(failed("Could not read the step's thread")));
       if (shell === null || shell.deletedAt !== null || shell.settledOverride === "settled") return;
+      if (shell.pinnedAt != null) return;
+      if (thread.turnId !== undefined && shell.latestRunId !== thread.turnId) return;
       yield* threads
         .settleThread({
           threadId,

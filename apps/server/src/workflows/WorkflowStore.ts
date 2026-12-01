@@ -79,6 +79,8 @@ export interface StepRow {
   readonly detail: string | null;
   readonly thread_id: string | null;
   readonly environment_id: string | null;
+  /** The step's latest turn on its thread. */
+  readonly turn_id: string | null;
   readonly result_json: string | null;
   readonly said: string | null;
   readonly started_at: string;
@@ -1252,10 +1254,11 @@ export const make = Effect.gen(function* () {
       CROSS JOIN workflow_runs c ON c.parent_run_id = w.run_id AND c.parent_wait = w.name
       WHERE w.signalled_at IS NULL AND c.ended_at IS NOT NULL
     `.pipe(Effect.orDie),
-    endedSince: (since) =>
-      sql<{ run_id: string }>`
+    endedSince: Effect.fn("WorkflowStore.endedSince")(function* (since) {
+      return yield* sql<{ run_id: string }>`
         SELECT run_id FROM workflow_runs WHERE ended_at IS NOT NULL AND ended_at >= ${since}
-      `.pipe(Effect.orDie),
+      `.pipe(Effect.orDie);
+    }),
     stepThread: Effect.fn("WorkflowStore.stepThread")(
       function* (runId, name, threadId, environment, turnId) {
         yield* write(
@@ -1565,7 +1568,8 @@ export const make = Effect.gen(function* () {
       return yield* sql<StepRow>`
         SELECT s.name, s.kind,
                CASE WHEN back.seq IS NULL THEN s.status ELSE 'running' END AS status,
-               s.attempts, s.detail, s.thread_id, s.environment_id, s.result_json, s.said,
+               s.attempts, s.detail, s.thread_id, s.environment_id, s.turn_id, s.result_json,
+               s.said,
                s.started_at, CASE WHEN back.seq IS NULL THEN s.ended_at END AS ended_at,
                CASE WHEN s.kind = 'queue' AND (s.status = 'running' OR back.seq IS NOT NULL) THEN (
                  SELECT COUNT(*) FROM workflow_pool_places me

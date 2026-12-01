@@ -1200,15 +1200,23 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       (yield* store.steps(runId)).flatMap((step) =>
         step.thread_id === null
           ? []
-          : [[step.thread_id, step.environment_id ?? undefined] as const],
+          : [
+              [
+                step.thread_id,
+                {
+                  environment: step.environment_id ?? undefined,
+                  turnId: step.turn_id ?? undefined,
+                },
+              ] as const,
+            ],
       ),
     );
     yield* Effect.forEach(
       threads,
-      ([threadId, environment]) => {
+      ([threadId, last]) => {
         let attempt = 0;
         return Effect.suspend(() =>
-          plain(settle)({ threadId, environment }, `${runId}:${++attempt}`),
+          plain(settle)({ threadId, ...last }, `${runId}:${++attempt}`),
         ).pipe(
           Effect.retry({ times: SETTLE_TRIES, schedule: Schedule.spaced(SETTLE_EVERY) }),
           Effect.catchCause((cause) =>

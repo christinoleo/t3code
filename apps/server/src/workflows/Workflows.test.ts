@@ -629,7 +629,11 @@ const fakeAgents = () => {
   let threads = 0;
   let refusals = 0;
   let personWait = { open: false, waitedMs: 0 };
-  const settles: Array<{ readonly threadId: string; readonly attempt: string }> = [];
+  const settles: Array<{
+    readonly threadId: string;
+    readonly turnId: string | undefined;
+    readonly attempt: string;
+  }> = [];
   let settleRefusals = 0;
   const unreadable = new Set<string>();
   const unanswered = new Set<string>();
@@ -683,7 +687,7 @@ const fakeAgents = () => {
       // A turn still stopping refuses the settle; each refusal uses up one.
       settle: (thread, attempt) =>
         Effect.suspend(() => {
-          settles.push({ threadId: thread.threadId, attempt });
+          settles.push({ threadId: thread.threadId, turnId: thread.turnId, attempt });
           return settleRefusals-- > 0
             ? Effect.fail(new WorkflowAgentError({ reason: "its turn is still stopping" }))
             : Effect.void;
@@ -3630,9 +3634,10 @@ it.effect("a run's agent threads settle once it ends, and a refused settle is tr
         yield* agents.end(done.runId, "again/0", {});
         yield* workflows.waitFor(done.runId, status("completed"));
         yield* Effect.sleep("1 second");
+        // With the run's last turn on the thread, so one someone took further is left alone.
         assert.deepStrictEqual(
-          settledFor(done.runId).map((settle) => settle.threadId),
-          [work.thread ?? "thread-1"],
+          settledFor(done.runId).map((settle) => [settle.threadId, settle.turnId]),
+          [[work.thread ?? "thread-1", `${done.runId}/again/0`]],
         );
 
         // Cancelled mid-turn: the settle is refused while the turn stops, then tried anew.

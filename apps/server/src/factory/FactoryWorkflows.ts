@@ -65,8 +65,18 @@ export const layer = Layer.effect(
         "origin",
         ...branches.map((branch) => `+refs/heads/${branch}:refs/remotes/origin/${branch}`),
       ]);
-    const owningChat = (threadId: ThreadId) =>
-      Effect.map(threads.getThreadShell(threadId), (shell) => owningChatOf(threadId, shell));
+    // A worker's own subagent files for the worker, so the owner is found from the worker up.
+    const owningChat = (
+      threadId: ThreadId,
+    ): Effect.Effect<ThreadId | null, Effect.Error<ReturnType<typeof threads.getThreadShell>>> =>
+      Effect.flatMap(threads.getThreadShell(threadId), (shell) =>
+        shell !== null &&
+        shell.workflowRun === undefined &&
+        shell.lineage.relationshipToParent === "subagent" &&
+        shell.lineage.parentThreadId !== null
+          ? owningChat(shell.lineage.parentThreadId)
+          : Effect.succeed(owningChatOf(threadId, shell)),
+      );
     return [
       makeFactoryRun({
         task: (key) =>
