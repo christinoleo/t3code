@@ -65,9 +65,9 @@ const shells = new Map([
       ...liveThreadShell(readOnlyThreadId, { interactionMode: "plan" }),
       workflowRun: {
         environmentId: EnvironmentId.make("environment"),
-        runId: "run:factory-task",
-        workflow: "factory-task",
-        step: "triage",
+        runId: "run:nightly",
+        workflow: "nightly",
+        step: "scan",
         readOnly: true,
       },
     },

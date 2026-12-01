@@ -338,7 +338,7 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
       Layer.provide(Layer.merge(layerThreadManagementProvided, layerProjectService)),
     ),
   ),
-  // Layers memoize by reference, so these are the links Settings, agents and the factory use.
+  // Layers memoize by reference, so these are the links Settings and agents use.
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(

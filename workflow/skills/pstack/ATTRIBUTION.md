@@ -127,7 +127,7 @@ is all this plugin has. Beyond that:
   start unasked. `ketchup` lost its references to `/visualize`, a skill from another plugin, and
   just asks for a chart.
 - `swarm` lost its last two references to Cursor's cloud workers.
-- `swarm` sends code-shipping work to `maestro` alone; it also named `implement-spec`, which this fork removed.
+- `swarm` sends code-shipping work to `to-tickets`, which files it as T3 tasks for the factory; it named `implement-spec`, which this fork removed.
 - `correct` also keeps `disable-model-invocation: true`. It reads the
   history, then commits lint rules, CI checks, type changes, and edits to the agent instruction file,
   one commit per mistake class. That is too much change to start on the model's own judgment, so
@@ -141,9 +141,9 @@ is all this plugin has. Beyond that:
 - Related skills now call each other under a clear condition, each a sentence or two:
   - `architect` judges depth with `codebase-design`'s terms and deletion test, and
     `principle-minimize-reader-load` points its layer bullets there. `blast-radius` hands a big and
-    wide change to `interrogate`. `figure-it-out` points at `swarm`, `to-tickets`, `maestro`, and
+    wide change to `interrogate`. `figure-it-out` points at `swarm`, `to-tickets`, and
     `wayfinder` when it fans out, and at `review-change` and `full-send` for code to merge.
-    `swarm` sends shipping code to `to-tickets` and competing attempts to `arena`.
+    `swarm` sends competing attempts to `council`'s Build mode.
   - `recall`, `reflect`, `automate-me`, and `show-me-your-work` share one history-scope rule from
     `recall`. `recall` routes a single chat to `takeover`, this chat to `ketchup`, and counts a
     `handoff` document as a state capsule; its description now says "across chats". `automate-me`

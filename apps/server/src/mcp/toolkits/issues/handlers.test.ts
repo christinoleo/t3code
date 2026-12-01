@@ -429,8 +429,8 @@ describe("issue toolkit handlers", () => {
         workflowRun: {
           environmentId: EnvironmentId.make("environment-1"),
           runId: "run-1",
-          workflow: "factory-task",
-          step: "triage",
+          workflow: "nightly",
+          step: "scan",
           readOnly: true,
         },
       }));

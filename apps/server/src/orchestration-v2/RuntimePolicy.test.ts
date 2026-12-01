@@ -223,8 +223,8 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         const step = {
           environmentId: EnvironmentId.make("environment"),
           runId: "run-1",
-          workflow: "factory-task",
-          step: "triage",
+          workflow: "nightly",
+          step: "scan",
         };
         const sandboxFor = (workflowRun?: OrchestrationV2WorkflowOrigin) =>
           policy
@@ -240,7 +240,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
             .pipe(
               Effect.flatMap((runtimePolicy) =>
                 CodexAdapterV2.buildCodexTurnStartParams({
-                  nativeThreadId: "native-triage",
+                  nativeThreadId: "native-scan",
                   codexInput: [{ type: "text", text: "Triage this report." }],
                   runtimePolicy,
                   modelSelection,

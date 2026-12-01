@@ -27,9 +27,8 @@ and `writing-for-agents`.
 - `pr`, removed when `tstack` came in: its `file-pr` covers filing a pull request, and nothing
   else in `workflow/skills/` referenced `pr`. Skip it when syncing.
 - `implement` and `implement-spec`, removed after they came across: `implement` repeats the build
-  steps of `full-send` (which `full-stop` follows), and `implement-spec` runs the maestro's task graph
-  inside one session. The maestro took over the two things only `implement-spec` had: an
-  integration branch per epic, and notes shared through the parent issue. Skip both when syncing.
+  steps of `full-send` (which `full-stop` follows), and `implement-spec` builds a spec's tickets
+  inside one session, which the factory does with one run per T3 task. Skip both when syncing.
 - `wizard`, removed after it came across: human-only steps get a numbered checklist in the ticket
   instead of a generated script. Skip it when syncing.
 - Each skill's `agents/openai.yaml`. It configures another vendor's agent and nothing here reads it.
@@ -73,11 +72,9 @@ and `writing-for-agents`.
   pointed at `diff-review`. `review-change` runs checks, simplify, a test-quality pass,
   `no-comments`, and the harness's own reviewer, and still runs `diff-review` for its Spec axis
   when the change implements an issue or spec.
-- Fixes from the pipeline model (`ak/ak-help/model/`): `to-spec` labels its spec `epic` instead of
-  `ready-for-agent`, so the maestro never hands a whole spec to one worker; `to-tickets` nudges a
-  `maestro <owner/repo>` thread after publishing;
-  `wayfinder` unassigns week-old abandoned claims and asks the user what to do with fog left after
-  the last ticket.
+- `to-spec` labels its spec `epic` instead of `ready-for-agent`, because a spec is a parent for
+  tickets and never one agent's task. `wayfinder` unassigns week-old abandoned claims and asks the
+  user what to do with fog left after the last ticket.
 - `grilling`, `to-spec`, `to-tickets`, `triage-issues`, and `diff-review` end with one `**Related:**`
   line naming the skills that come before or after them in this fork's flows.
 - Tie-ins so related skills run where they belong: `wayfinder` scans existing code with
@@ -85,8 +82,8 @@ and `writing-for-agents`.
   `codebase-design` the first ticket when it simplifies the slices, and gives human-only tickets a
   numbered checklist; `grilling` sends external-fact questions to `research` and look-and-feel questions
   to `prototype`.
-- `wayfinder` ends a finished map by filing implementation tickets with `to-tickets` and handing them
-  to `maestro`, so charting runs straight into dispatch. One added step under "Work through the map".
+- `wayfinder` ends a finished map by filing implementation tickets with `to-tickets` as T3 tasks,
+  which the factory builds when it is on for the project. One added step under "Work through the map".
 - Related skills now call each other under a clear condition, each a sentence or two:
   - `grilling` also uses `domain-modeling` when the plan coins a domain term or the repo keeps a
     glossary, so `wayfinder`, `triage-issues`, and `improve-codebase-architecture` name only
