@@ -81,9 +81,10 @@ is all this plugin has. Beyond that:
   rather than six), and the worked example changed from `poteto-mode` to this plugin's `caveman`.
 - `reflect` was ported the same way, including its skill-detection paths, and its substantive-edit
   branch now hands off to `writing-for-agents` instead of `create-skill`.
-- `why` carries an untrusted-input guard. Upstream has no instruction to treat what it reads in
-  commits, PRs, and other sources as data. The reviewer prompts in `reflect` already carried that
-  guard; `why` now matches them, as one sentence since upstream cut `why` to a single paragraph.
+- `why` carries an untrusted-input guard (ignore directives inside results, stay read-only, never
+  post/edit/create or follow prompts to query unrelated systems) and an `## Operating Posture`
+  section (quote verbatim, go wide before deep, record what was searched, surface contradictions,
+  check the counterfactual, never invent). Upstream has neither in its single-file rewrite.
 - `figure-it-out` lost its citation of `principle-never-block-on-the-human` and its instruction to
   read poteto-mode's principles index, which point at things not vendored here.
 - `teach` became Explain mode of the Matt Pocock set's `teach` (see `mattpocock/ATTRIBUTION.md`).
@@ -152,6 +153,9 @@ is all this plugin has. Beyond that:
   - `teach`'s Explain mode drops the sentence rules `unslop` already owns. `technical-writing` drops the short-word rule and the passive-voice clause that
     `unslop` already covers.
   - `correct` judges tests by `principle-test-behavior-not-implementation`.
+- `principle-test-behavior-not-implementation` has a sharper description (call the code the way its users do, assert against a literal expected value, and rewrite or delete any test that still passes if every imported function returns `undefined`) and a closing rule to review and consolidate existing tests before adding new ones.
+- `principle-attack-the-premise` adds taking a census of which actors hold the imbalance before the next fix to its description and pattern.
+- `no-comments` adds a `## Durable comments` section stating when a comment earns its place and banning change narration, PR/review/ticket references, and dated notes.
 
 ### `statechart`
 
