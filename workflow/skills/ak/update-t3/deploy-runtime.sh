@@ -3,14 +3,15 @@
 #   deploy-runtime.sh [<commit>] [--archives <dir>]   # commit defaults to origin/main
 # Machines are the online Linux and Windows nodes on the tailnet that answer ssh and have
 # ~/.t3/fork-runtime or the checkout; this machine counts too and goes last, since its restart can
-# stop the server that started the run. Each gets its archive by scp and runs install-runtime.sh/.ps1.
-# Prints "[deploy] <host>: succeeded|failed|unreachable: ..." per machine and exits non-zero when
-# a reachable machine failed. A machine that is off is skipped and catches up on the next deploy.
+# stop the server that started the run. Each gets its archive by scp and runs install-runtime.sh/.ps1,
+# which also refreshes that machine's skills. Prints "[deploy] <host>: succeeded|failed|unreachable:
+# ..." per machine, offline nodes included, and exits non-zero when a reachable machine failed. A
+# machine that is off is skipped and catches up on the next deploy.
 set -euo pipefail
 
 self="$(readlink -f "${BASH_SOURCE[0]}")"
 here="$(dirname "$self")"
-ssh_opts=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=30)
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=30 -o LogLevel=ERROR)
 # scp -l is in Kbit/s; 16000 is the 2 MB/s the old download used, so a host serving production keeps its uplink.
 scp_limit="${T3_DEPLOY_SCP_LIMIT:-16000}"
 
@@ -33,7 +34,7 @@ archives="$(readlink -f "$archives")"
 
 # Restarting t3code.service kills everything in its cgroup, this run included when the server
 # started it; the run moves to a transient unit of its own and this shell follows its log.
-if [[ -z "${T3_DEPLOY_DETACHED:-}" ]] && grep -q '/t3code\.service/' /proc/self/cgroup; then
+if [[ -z "${T3_DEPLOY_DETACHED:-}" ]] && grep -Eq '/t3code\.service(/|$)' /proc/self/cgroup; then
   log="$archives/deploy-$version.log"
   : >"$log"
   tail -n +1 -F "$log" 2>/dev/null &
@@ -104,12 +105,16 @@ is_t3_linux='test -d ~/.t3/fork-runtime -o -d ~/Projects/T3/t3code && uname -m |
 is_t3_windows='powershell -NoProfile -Command "if ((Test-Path ~\.t3\fork-runtime) -or (Test-Path ~\Projects\T3\t3code)) { echo windows } else { echo none }"'
 
 status_json="$(tailscale status --json 2>/dev/null)" || fail "tailscale status failed"
-# One "<ssh name> <os>" per online node: the first label of its tailnet name, which ~/.ssh/config matches.
-peers="$(jq -r '.Peer[] | select(.Online and (.OS == "linux" or .OS == "windows")) | "\(.DNSName | split(".")[0]) \(.OS)"' <<<"$status_json")"
+# One "<ssh name> <os> <online>" per node: the first label of its tailnet name, which ~/.ssh/config matches.
+peers="$(jq -r '.Peer[] | select(.OS == "linux" or .OS == "windows") | "\(.DNSName | split(".")[0]) \(.OS) \(.Online)"' <<<"$status_json")"
 
 echo "[deploy] t3-$version from $archives"
-while read -r host os; do
+while read -r host os online; do
   [[ -n "$host" ]] || continue
+  if [[ "$online" != true ]]; then
+    report "$host" "unreachable: offline"
+    continue
+  fi
   probe="$is_t3_linux"
   [[ "$os" == windows ]] && probe="$is_t3_windows"
   if ! answer="$(ssh -n "${ssh_opts[@]}" "$host" "$probe" 2>/dev/null | tr -d '\r' | tail -n 1)" || [[ -z "$answer" ]]; then

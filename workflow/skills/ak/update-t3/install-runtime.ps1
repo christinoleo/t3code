@@ -2,7 +2,8 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install-runtime.ps1 -Archive <dir>\t3-<commit12>-win32-x64.zip
 # deploy-runtime.sh copies the archive here and runs this. It unpacks at idle priority.
 # ~\.t3\service.cmd runs ~\.t3\fork-runtime\current\t3.exe; current is a junction this script moves.
-# On a failed /health it goes back to the previous runtime; on success it deletes every other runtime.
+# On a failed /health it goes back to the previous runtime; on success it deletes every other runtime
+# and refreshes the skills from ~\Projects\T3\t3code (cloned when missing).
 # The last line is "[runtime] succeeded|failed: ...".
 param([Parameter(Mandatory)][string]$Archive)
 $ErrorActionPreference = 'Stop'
@@ -34,6 +35,30 @@ function Start-T3 {
 function Set-Current($target) {
   if (Test-Path $current) { cmd /c rmdir "$current" | Out-Null }
   New-Item -ItemType Junction -Path $current -Target $target | Out-Null
+}
+# The skills reach each provider only through workflow-link.ts in this checkout.
+function Update-Skills {
+  # Windows PowerShell turns a native command's stderr into a terminating error under 'Stop'.
+  $ErrorActionPreference = 'Continue'
+  $dir = "$env:USERPROFILE\Projects\T3\t3code"
+  if (-not (Test-Path "$dir\.git")) {
+    $o = git clone -q https://github.com/christinoleo/t3code.git $dir 2>&1
+    if ($LASTEXITCODE) { throw "git clone failed: $($o | Select-Object -Last 1)" }
+  }
+  $branch = git -C $dir branch --show-current
+  if ($branch -ne 'main') { throw "$dir is on $branch, not main" }
+  $o = git -C $dir pull -q --ff-only origin main 2>&1
+  if ($LASTEXITCODE) { throw "git pull --ff-only in ${dir}: $($o | Where-Object { "$_" -match '^(error|fatal):' } | Select-Object -First 1)" }
+  # The system Node can be older than 22.18, which skips the script's import.meta.main block;
+  # Vite+ keeps a current one.
+  $node = Get-ChildItem "$env:LOCALAPPDATA\vite-plus\data\js_runtime\node" -Directory -ErrorAction SilentlyContinue |
+    Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1 | ForEach-Object { "$($_.FullName)\node.exe" }
+  if (-not $node) { $node = 'node' }
+  Push-Location $dir
+  try { $o = & $node --experimental-strip-types scripts/workflow-link.ts 2>&1 } finally { Pop-Location }
+  $line = $o | Where-Object { "$_" -like 'workflow-link: *' } | Select-Object -First 1
+  if (-not $line) { throw "workflow-link printed no report: $($o | Select-Object -Last 1)" }
+  "$line"
 }
 
 try {
@@ -71,5 +96,6 @@ try {
     Done $false "$ver did not answer /health in 120s; see ~\.t3\userdata\logs\service-stdout.log"
   }
   Get-ChildItem $root -Force | Where-Object { $_.Name -ne 'current' -and $_.Name -ne $ver } | Remove-Item -Recurse -Force
-  Done $true "$ver ($key)"
+  try { $skills = Update-Skills } catch { Done $false "$ver is installed, but the skills did not refresh: $($_.Exception.Message)" }
+  Done $true "$ver ($key); $skills"
 } catch { Done $false $_.Exception.Message }

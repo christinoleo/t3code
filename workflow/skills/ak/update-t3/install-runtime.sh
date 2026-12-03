@@ -3,7 +3,8 @@
 #   install-runtime.sh <dir>/t3-<commit12>-linux-<arch>.tar.gz
 # deploy-runtime.sh copies the archive here and runs this. It unpacks at idle priority, so a busy
 # host barely notices. On a failed /health it goes back to the previous runtime; on success it
-# deletes every other runtime. The last line is "[runtime] succeeded|failed: ...".
+# deletes every other runtime and refreshes the skills from ~/Projects/T3/t3code (cloned when
+# missing). The last line is "[runtime] succeeded|failed: ...".
 set -euo pipefail
 
 root="$HOME/.t3/fork-runtime"
@@ -60,4 +61,20 @@ if ! healthy; then
 fi
 
 find "$root" -mindepth 1 -maxdepth 1 ! -name current ! -name "$version" -exec rm -rf {} +
-echo "[runtime] succeeded: $version ($key)"
+
+# The skills reach each provider only through workflow-link.ts in this checkout.
+refresh_skills() {
+  local dir="$HOME/Projects/T3/t3code" branch out
+  if [[ ! -d "$dir/.git" ]]; then
+    git clone -q https://github.com/christinoleo/t3code.git "$dir" || return
+  fi
+  branch="$(git -C "$dir" branch --show-current)"
+  [[ "$branch" == main ]] || { echo "$dir is on ${branch:-a detached HEAD}, not main"; return 1; }
+  out="$(git -C "$dir" pull -q --ff-only origin main 2>&1)" ||
+    { echo "git pull --ff-only in $dir: $(grep -m 1 -E '^(error|fatal):' <<<"$out" || tail -n 1 <<<"$out")"; return 1; }
+  # Node before 22.18 skips the script's import.meta.main block, so a missing report is a failure.
+  (cd "$dir" && node --experimental-strip-types scripts/workflow-link.ts) | grep '^workflow-link: ' ||
+    { echo "workflow-link printed no report (node $(node --version 2>/dev/null))"; return 1; }
+}
+skills="$(refresh_skills 2>&1)" || fail "$version is installed, but the skills did not refresh: $(tail -n 1 <<<"$skills")"
+echo "[runtime] succeeded: $version ($key); $(grep '^workflow-link: ' <<<"$skills")"

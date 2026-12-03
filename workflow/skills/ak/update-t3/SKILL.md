@@ -10,7 +10,7 @@ Leo runs his fork (`christinoleo/t3code`) instead of the installed release. Repl
 Machines never build T3 Code; omarchy builds a self-contained archive per machine type (`linux-x64`, `linux-arm64`, `win32-x64`) and pushes each to its machine over ssh. The archive carries its own Node and native modules. Both scripts run on omarchy:
 
 - `build-runtime.sh [<commit>] [--out <dir>]` (default `origin/main` into `~/.t3/runtime-archives`) builds `linux-x64` and `win32-x64` there and has engage build `linux-arm64` over ssh, each in a Docker Ubuntu builder at idle priority, and reuses archives a commit already has. Its last line is `[build] succeeded|reused|failed: ...`.
-- `deploy-runtime.sh [<commit>] [--archives <dir>]` copies each machine's archive with scp and runs `install-runtime.sh` (`.ps1` on Windows) there, omarchy last. The installer unpacks it under `~/.t3/fork-runtime/<commit12>` at idle priority, points `current` at it, restarts the service, goes back to the previous runtime on a failed `/health`, and deletes the others. The deploy prints `[deploy] <host>: succeeded|failed|unreachable: ...` per machine and exits non-zero when a reachable machine failed. A machine that is off falls behind until the next deploy. Started from inside `t3code.service` (by the server), it moves itself to a transient unit, so omarchy's own restart does not stop it.
+- `deploy-runtime.sh [<commit>] [--archives <dir>]` copies each machine's archive with scp and runs `install-runtime.sh` (`.ps1` on Windows) there, omarchy last. The installer unpacks it under `~/.t3/fork-runtime/<commit12>` at idle priority, points `current` at it, restarts the service, goes back to the previous runtime on a failed `/health`, and deletes the others. The deploy prints `[deploy] <host>: succeeded|failed|unreachable: ...` per machine, offline nodes included, and exits non-zero when a reachable machine failed. A machine that is off falls behind until the next deploy. Started from inside `t3code.service` (by the server), it moves itself to a transient unit, so omarchy's own restart does not stop it.
 
 The machines are every machine on Leo's tailnet that runs T3 Code. Find them on each run instead of keeping a list:
 
@@ -61,11 +61,9 @@ A failed build means no machine gets that commit: show Leo the tail of its log a
 
 ### 3. Install on every machine
 
-On omarchy, run `deploy-runtime.sh <commit>`. A machine reported `failed` after a failed `/health` is back on its previous runtime and keeps working; show Leo the reason. Then refresh the skills where a checkout exists:
+On omarchy, run `deploy-runtime.sh <commit>`. A machine reported `failed` after a failed `/health` is back on its previous runtime and keeps working; show Leo the reason.
 
-```sh
-ssh <host> 'cd ~/Projects/T3/t3code && git pull -q --ff-only origin main && . ~/.config/vite-plus/env && node scripts/workflow-link.ts'
-```
+The installer also refreshes that machine's skills: `git pull --ff-only origin main` in `~/Projects/T3/t3code` (cloned when missing), then `node scripts/workflow-link.ts`. A checkout off `main` or with changes that block the pull fails the machine with that reason; fix the checkout, never discard its changes, and run the deploy again.
 
 The copy is rate-limited (`T3_DEPLOY_SCP_LIMIT`, Kbit/s, default 2 MB/s) and unpacks at idle priority, so a host serving production (engage) is not starved. Keep it that way.
 
