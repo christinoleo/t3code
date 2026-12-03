@@ -66,6 +66,8 @@ const makeService = (
     readonly upstreamConflicts?: boolean;
     readonly autoSourceUpdate?: boolean;
     readonly noTracker?: boolean;
+    /** systemd-run refuses the automatic run's unit, as when the checkout lacks the script. */
+    readonly launchFails?: boolean;
     /** Every fetch waits on this, so a test can hold one in flight. */
     readonly fetchGate?: Deferred.Deferred<void>;
   } = {},
@@ -98,6 +100,16 @@ const makeService = (
               return Effect.succeed(
                 options.unitActive === true ? output("active\n") : output("inactive\n", 3),
               );
+            }
+            if (
+              options.launchFails === true &&
+              input.command === "systemd-run" &&
+              input.args.includes("--unit")
+            ) {
+              return Effect.succeed({
+                ...output("", 1),
+                stderr: "Failed to find executable /src/t3code/auto-deploy.sh: No such file\n",
+              });
             }
             if (input.command === "systemctl" || input.command === "systemd-run") {
               return Effect.succeed(output(""));
@@ -571,4 +583,28 @@ describe("SourceUpdateService", () => {
       assert.deepEqual(links, []);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "reports an automatic run systemd-run refuses once, and does not launch it again",
+    () => {
+      const { layer, calls, created, launches } = makeService({
+        autoSourceUpdate: true,
+        launchFails: true,
+      });
+      return Effect.gen(function* () {
+        yield* failAutomaticRun(calls);
+        assert.equal(scriptStarts(calls).length, 1);
+        assert.equal(created.length, 1);
+        assert.equal(launches.length, 1);
+        assert.include(
+          launches[0]?.initialMessage?.text,
+          "Could not start auto-deploy.sh: Failed to find executable /src/t3code/auto-deploy.sh",
+        );
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const attempt = yield* fs.readFileString(`${config.logsDir}/source-update-auto.json`);
+        assert.include(attempt, '"commit":"def5678"');
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

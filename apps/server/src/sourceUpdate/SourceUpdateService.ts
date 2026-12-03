@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -494,6 +495,7 @@ const make = Effect.gen(function* () {
     readonly command: ReadonlyArray<string>;
     readonly env: ReadonlyArray<string>;
     readonly maxRuntime: Duration.Duration;
+    readonly label: string;
   }) {
     yield* fs
       .makeDirectory(config.logsDir, { recursive: true })
@@ -524,12 +526,12 @@ const make = Effect.gen(function* () {
           ...run.command,
         ],
       })
-      .pipe(Effect.mapError(failed("Could not start the update.")));
+      .pipe(Effect.mapError(failed(`Could not start ${run.label}.`)));
     if (output.code !== 0) {
       return yield* new ServerSourceUpdateError({
         // Another request started the unit between the check above and this launch.
         reason: output.stderr.includes("already") ? "update-running" : "failed",
-        detail: `Could not start the update: ${output.stderr.trim() || `systemd-run exited with ${String(output.code)}`}`,
+        detail: `Could not start ${run.label}: ${output.stderr.trim() || `systemd-run exited with ${String(output.code)}`}`,
       });
     }
     return runId;
@@ -562,6 +564,7 @@ const make = Effect.gen(function* () {
           command: [updateProgram, ...updateArgs],
           env: [],
           maxRuntime: SOURCE_UPDATE_MAX_RUNTIME,
+          label: "the update",
         }),
       };
     },
@@ -590,9 +593,7 @@ const make = Effect.gen(function* () {
     encodeAttempt(attempt).pipe(Effect.flatMap((json) => fs.writeFileString(attemptPath, json)));
 
   const reportAutoUpdateFailure = Effect.fn("SourceUpdateService.reportAutoUpdateFailure")(
-    function* (commit: string, result: ServerSourceUpdateResult) {
-      const log = yield* fs.readFileString(logPath).pipe(Effect.orElseSucceed(() => ""));
-      const tail = log.trimEnd().split("\n").slice(-FAILURE_LOG_TAIL_LINES).join("\n");
+    function* (commit: string, failure: string, tail: string) {
       const { project } = yield* projects.bootstrap({
         commandId: CommandId.make(yield* random.uuidV4()),
         projectId: ProjectId.make(yield* random.uuidV4()),
@@ -606,7 +607,7 @@ const make = Effect.gen(function* () {
         const created = yield* issues.create({
           ...scope,
           title,
-          body: autoUpdateFailureTask({ checkout, commit, failure: result.message, tail }),
+          body: autoUpdateFailureTask({ checkout, commit, failure, tail }),
           labels: ["kind/build"],
           assignees: [],
         });
@@ -630,7 +631,7 @@ const make = Effect.gen(function* () {
         initialMessage: {
           text: autoUpdateFailureMessage({
             commit,
-            failure: result.message,
+            failure,
             task: Option.match(filed, {
               onNone: () => null,
               onSome: ({ created }) => `${created.displayKey} (${created.url})`,
@@ -680,7 +681,9 @@ const make = Effect.gen(function* () {
     const attempt = yield* readAttempt;
     const failure = attempt === null ? null : yield* takeUnreportedFailure(attempt);
     if (attempt !== null && failure !== null) {
-      yield* reportAutoUpdateFailure(attempt.commit, failure);
+      const log = yield* fs.readFileString(logPath).pipe(Effect.orElseSucceed(() => ""));
+      const tail = log.trimEnd().split("\n").slice(-FAILURE_LOG_TAIL_LINES).join("\n");
+      yield* reportAutoUpdateFailure(attempt.commit, failure.message, tail);
     }
     // Status polls fetch too; their window must not delay a deploy by another interval.
     if (yield* claimFetch(false)) yield* claimedFetch;
@@ -691,12 +694,21 @@ const make = Effect.gen(function* () {
       Effect.map(parseCommitCount),
     );
     if (behind === null || behind === 0) return;
-    const runId = yield* startScript({
+    const started = yield* startScript({
       command: [autoDeployScript],
       env: [`T3CODE_SOURCE_UPDATE_TARGET=${commit}`],
       maxRuntime: AUTO_UPDATE_MAX_RUNTIME,
-    });
-    yield* writeAttempt({ commit, runId, reported: false });
+      label: path.basename(autoDeployScript),
+    }).pipe(Effect.result);
+    if (Result.isSuccess(started)) {
+      yield* writeAttempt({ commit, runId: started.success, reported: false });
+      return;
+    }
+    // Another start won the race; that run is the attempt.
+    if (started.failure.reason === "update-running") return;
+    // Recorded first, so a launch that keeps failing (a checkout without the script) reports once.
+    yield* writeAttempt({ commit, runId: "launch-failed", reported: true });
+    yield* reportAutoUpdateFailure(commit, started.failure.detail, started.failure.detail);
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("automatic source update failed", { cause })),
     autoUpdateLock.withPermit,
