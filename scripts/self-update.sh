@@ -1,42 +1,21 @@
 #!/usr/bin/env bash
-# Fast-forwards a source checkout to origin/main, merges upstream/main into it and
-# pushes the merge, rebuilds the server, and restarts its user service. The server starts this through systemd-run, outside its own
-# cgroup, and reads the "[source-update]" lines of the log as the run's progress.
-#
-# T3CODE_SOURCE_UPDATE_SERVICE names the unit to restart; empty skips the restart
-# (a dev stack). T3CODE_SOURCE_UPDATE_HOST and _PORT are where the restarted server listens.
+# The in-app Update: fast-forwards the source checkout to origin/main, merges upstream/main into it
+# and pushes the merge, then hands the new HEAD to the update-t3 skill's auto-deploy.sh, which builds
+# it on omarchy and installs it on every machine. The server starts this through systemd-run,
+# outside its own cgroup, and reads the "[source-update]" lines of the log as the run's progress.
 set -euo pipefail
 
 checkout="${T3CODE_SOURCE_CHECKOUT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-service="${T3CODE_SOURCE_UPDATE_SERVICE-t3code}"
-host="${T3CODE_SOURCE_UPDATE_HOST:-127.0.0.1}"
-port="${T3CODE_SOURCE_UPDATE_PORT:-}"
 run_id="${T3CODE_SOURCE_UPDATE_RUN_ID:-manual-$(date +%s)}"
-dist="$checkout/apps/server/dist"
-dist_backup="$checkout/apps/server/.dist-previous"
 step="starting"
-success=""
 
 echo "[source-update] started $run_id"
-
-restore_dist() {
-  rm -rf "$dist_backup.partial"
-  [ -d "$dist_backup" ] || return 0
-  echo "Restoring the previous build."
-  rm -rf "$dist"
-  mv "$dist_backup" "$dist"
-}
 
 finish() {
   local status=$?
   local now
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  if [ "$status" -eq 0 ]; then
-    echo "[source-update] succeeded $run_id $now $success"
-  else
-    restore_dist || true
-    echo "[source-update] failed $run_id $now ${failure:-Failed while $step (exit $status).}"
-  fi
+  echo "[source-update] failed $run_id $now ${failure:-Failed while $step (exit $status).}"
 }
 trap finish EXIT
 # systemd stops the unit with SIGTERM, on Cancel and when RuntimeMaxSec runs out.
@@ -48,41 +27,15 @@ fail() {
   exit 1
 }
 
-# Waits until the restarted unit is active and its port accepts connections.
-wait_for_service() {
-  local deadline=$((SECONDS + 120))
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    local state
-    state="$(systemctl --user is-active "$service" || true)"
-    if [ "$state" = "failed" ]; then
-      fail "$service failed to start after the update; see journalctl --user -u $service."
-    fi
-    if [ "$state" = "active" ]; then
-      if [ -z "$port" ]; then
-        return 0
-      fi
-      if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
-        return 0
-      fi
-    fi
-    sleep 2
-  done
-  fail "$service did not come back within 2 minutes; see journalctl --user -u $service."
-}
-
 # The pull can rewrite this file while it runs, so bash must parse all of it first.
 main() {
-  # vp is installed per user and is not on the service's PATH.
+  # Node for the skill linking comes with Vite+, which is installed per user and not on the unit's PATH.
   if [ -f "$HOME/.config/vite-plus/env" ]; then
     # shellcheck disable=SC1091
     . "$HOME/.config/vite-plus/env"
   fi
-  command -v vp >/dev/null || fail "vp is not installed; see https://viteplus.dev."
-
   cd "$checkout"
   echo "Updating $checkout"
-  # A run killed outright (SIGKILL, power loss) mid-build leaves its backup behind.
-  restore_dist
 
   step="checking the working tree"
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -122,29 +75,10 @@ main() {
   # Skills are not part of the server, so a linking problem never blocks the update.
   node scripts/workflow-link.ts || echo "Linking workflow skills failed; run vp run workflow:link." >&2
 
-  step="installing dependencies"
-  vp i
-
-  # The build writes into the dist the service runs; keep the last good one until it finishes.
-  step="building the server"
-  if [ -d "$dist" ]; then
-    cp -a "$dist" "$dist_backup.partial"
-    mv "$dist_backup.partial" "$dist_backup"
-  fi
-  vp run --filter t3 build
-  rm -rf "$dist_backup"
-
-  local head
-  head="$(git log -1 --format='%h %s')"
-  if [ -z "$service" ]; then
-    success="Built $head. Restart the dev server to run it."
-    return 0
-  fi
-
-  step="restarting $service"
-  systemctl --user restart "$service"
-  wait_for_service
-  success="Updated to $head"
+  # exec skips the EXIT trap; auto-deploy.sh logs this run's outcome itself.
+  T3CODE_SOURCE_CHECKOUT="$checkout" T3CODE_SOURCE_UPDATE_RUN_ID="$run_id" \
+    T3CODE_SOURCE_UPDATE_TARGET="$(git rev-parse HEAD)" \
+    exec bash "$checkout/workflow/skills/ak/update-t3/auto-deploy.sh"
 }
 
 main "$@"; exit

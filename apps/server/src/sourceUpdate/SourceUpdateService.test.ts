@@ -286,14 +286,6 @@ describe("SourceUpdateService", () => {
     assert.equal(SourceUpdateService.runtimeCommitOf(executable), commit);
   });
 
-  it.each([
-    ["0::/user.slice/user-1000.slice/user@1000.service/app.slice/t3code.service", true],
-    ["0::/user.slice/user-1000.slice/user@1000.service/app.slice/t3code-dev.service", false],
-    ["0::/user.slice/user-1000.slice/session-2.scope", false],
-  ])("finds the unit in %s: %s", (cgroup, inside) => {
-    assert.equal(SourceUpdateService.runsInSystemdUnit(cgroup, "t3code"), inside);
-  });
-
   it.effect("is unavailable without a source checkout", () => {
     const { layer } = makeService({ env: {} });
     return Effect.gen(function* () {
@@ -376,10 +368,7 @@ describe("SourceUpdateService", () => {
       assert.isTrue(calls.slice(0, checkedAt).some((call) => call.includes("fetch")));
       assert.include(started, "t3code-source-update");
       assert.include(started, `--setenv=T3CODE_SOURCE_UPDATE_RUN_ID=${runId}`);
-      assert.include(started, "RuntimeMaxSec=1800");
-      assert.isTrue(
-        started?.some((arg) => arg.startsWith("--setenv=T3CODE_SOURCE_UPDATE_SERVICE=")),
-      );
+      assert.include(started, "RuntimeMaxSec=7200");
       assert.equal(started?.at(-1), `${CHECKOUT}/scripts/self-update.sh`);
     }).pipe(Effect.provide(layer));
   });

@@ -14,6 +14,10 @@ Machines never build T3 Code; omarchy builds a self-contained archive per machin
 
 With **Update automatically** on (Settings → Connections, off by default), omarchy's server does both on its own: every 5 minutes it fetches, and for each `origin/main` commit it has not tried it starts `auto-deploy.sh` in the transient unit `t3code-source-update`. That fast-forwards the checkout (it must be clean and on `main`; it never merges upstream or pushes), then builds and deploys. Each commit runs once; a failure, including systemd-run refusing to start the script, opens one chat and one `kind/build` task. The server runs the checkout's own `auto-deploy.sh` as it is at HEAD, so before turning **Update automatically** on, fast-forward the checkout to a `main` that has `auto-deploy.sh`. The log is `~/.t3/userdata/logs/source-update.log`, and the record of the last commit tried is `source-update-auto.json` beside it.
 
+The **Update** button (Settings → Connections, and the sidebar pill) runs `scripts/self-update.sh` in the same unit: it fast-forwards the checkout, merges `upstream/main` and pushes the merge, then hands that HEAD to `auto-deploy.sh`. So a press means "merge upstream and deploy now", switch on or off. When upstream conflicts, it starts a "Merge upstream" chat instead; press Update again once that agent pushes.
+
+**When an "Automatic update to <sha> failed" chat appears:** the machines that did not take the commit are on their previous runtime and keep working, and the commit is not tried again. The chat holds the error and the log tail, and the linked `kind/build` task is how the factory fixes it; the fix merges as a new commit, which the next automatic run deploys. To deploy by hand meanwhile, run `build-runtime.sh` and `deploy-runtime.sh` on omarchy (steps 2 and 3 below).
+
 The machines are every machine on Leo's tailnet that runs T3 Code. Find them on each run instead of keeping a list:
 
 ```sh
@@ -28,9 +32,9 @@ A peer counts when `ssh -o BatchMode=yes -o ConnectTimeout=5 <host>` works (`~/.
 - **Windows service:** the Scheduled Task "T3 Code" starts `~\.t3\service.cmd`, which runs `%USERPROFILE%\.t3\fork-runtime\current\t3.exe serve --base-dir %USERPROFILE%\.t3 --no-browser` on `127.0.0.1:3773` in a restart loop. `current` is a junction.
 - **Real data:** `~/.t3/userdata`. Do not print `~/.t3/userdata/logs/*` wholesale: they contain pairing QR codes and tokens.
 - **Tailnet:** `tailscale serve` maps the machine's tailnet name to `127.0.0.1:3773` (`tailscale serve status`).
-- **Checkouts:** machines that have `~/Projects/T3/t3code` keep it only for the skills (`node scripts/workflow-link.ts` links `workflow/skills` into each provider). The in-app Update / Rebuild button and `scripts/self-update.sh` build that checkout, which the service no longer runs; don't use them.
+- **Checkouts:** machines that have `~/Projects/T3/t3code` keep it for the skills (`node scripts/workflow-link.ts` links `workflow/skills` into each provider). omarchy's is also the one the server fetches, builds from and runs `auto-deploy.sh` from. The service never runs a checkout's `apps/server/dist`.
 - **Remotes:** origin is the fork, where maestro workers merge. upstream is `pingdotgg/t3code`. Never push or open PRs upstream. Main is published, so upstream comes in by merge, never rebase. Push over SSH (`git push git@github.com:christinoleo/t3code.git main`): the `gh` token lacks the `workflow` scope, so an HTTPS push of a merge that touches `.github/workflows` is refused.
-- **Upstream workflows stay off.** Each Fork runtime run disables every other workflow, since upstream's expect its own runners and secrets. Don't re-enable them.
+- **No GitHub Actions run on the fork.** Upstream's workflows are disabled on GitHub, since they expect upstream's runners and secrets; don't re-enable them. An upstream merge can add a new workflow, which starts enabled: after a merge, `gh workflow list -R christinoleo/t3code` and `gh workflow disable` any that is active.
 - **The release's own updater is out of the loop.** `t3 update` and `~/.t3/runtime/versions/*` are not used.
 - **`vp` (Vite+) is not on PATH by default.** Prefix commands with `. ~/.config/vite-plus/env &&`.
 

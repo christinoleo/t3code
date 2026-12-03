@@ -24,7 +24,6 @@ const status = (overrides: Partial<ServerSourceUpdateStatus> = {}): ServerSource
   lastResult: null,
   updateUnavailableReason: null,
   pullUpstreamUnavailableReason: null,
-  checkout: null,
   lastRunTarget: null,
   lastRunMachines: [],
   ...overrides,
