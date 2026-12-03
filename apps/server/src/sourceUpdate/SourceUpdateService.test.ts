@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  IssueTrackerKind,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -16,6 +17,8 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -60,6 +63,7 @@ const makeService = (
     readonly systemd?: boolean;
     readonly providers?: ReadonlyArray<ServerProvider>;
     readonly upstreamConflicts?: boolean;
+    readonly autoSourceUpdate?: boolean;
     /** Every fetch waits on this, so a test can hold one in flight. */
     readonly fetchGate?: Deferred.Deferred<void>;
   } = {},
@@ -68,6 +72,12 @@ const makeService = (
   const calls: Array<ReadonlyArray<string>> = [];
   const launches: Array<ThreadLaunch.ThreadLaunchInput> = [];
   const bootstraps: Array<ProjectService.ProjectBootstrapInput> = [];
+  const created: Array<{
+    readonly title: string;
+    readonly body: string;
+    readonly labels: ReadonlyArray<string>;
+  }> = [];
+  const links: Array<ThreadIssueService.LinkThreadIssueInput> = [];
   const fetchStarted = Deferred.makeUnsafe<void>();
   const layer = SourceUpdateService.layer.pipe(
     Layer.provideMerge(
@@ -99,6 +109,10 @@ const makeService = (
             if (args.includes("merge-tree")) {
               return Effect.succeed(output("tree\n", options.upstreamConflicts === true ? 1 : 0));
             }
+            if (args.includes("rev-parse --verify --quiet origin/main^{commit}")) {
+              return Effect.succeed(output("def5678\n"));
+            }
+            if (args.includes("HEAD..def5678")) return Effect.succeed(output("3\n"));
             if (args.includes("log -1")) return Effect.succeed(output("abc1234\0Add a thing\n"));
             if (args.includes("HEAD..origin/main")) return Effect.succeed(output("3\n"));
             if (args.includes("HEAD..upstream/main")) return Effect.succeed(output("", 128));
@@ -136,7 +150,26 @@ const makeService = (
             return Effect.succeed({ threadId, resumed: false } as ThreadLaunch.ThreadLaunchResult);
           },
         }),
-        ServerSettings.layerTest(),
+        Layer.mock(IssueService.IssueService)({
+          projectScope: (id) =>
+            Effect.succeed({
+              projectId: id,
+              tracker: IssueTrackerKind.make("t3"),
+              host: "t3",
+              scope: id,
+            }),
+          create: (input) => {
+            created.push(input);
+            return Effect.succeed({ key: "30", displayKey: "T3-30", url: "t3://tasks/30" });
+          },
+        }),
+        Layer.mock(ThreadIssueService.ThreadIssueService)({
+          link: (input) => {
+            links.push(input);
+            return Effect.succeed({ alreadyLinked: false });
+          },
+        }),
+        ServerSettings.layerTest({ autoSourceUpdate: options.autoSourceUpdate ?? false }),
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-update-" }),
         Layer.fresh(SqlitePersistence.layerMemory),
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
@@ -144,8 +177,20 @@ const makeService = (
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { calls, launches, bootstraps, fetchStarted, layer };
+  return { calls, launches, bootstraps, created, links, fetchStarted, layer };
 };
+
+const scriptStarts = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
+  calls.filter((call) => call[0] === "systemd-run" && call.includes("--unit"));
+
+const insertRunningTurn = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+    VALUES ('run-1', 'thread-1', 1, 'claudeAgent', 'running', '2026-01-01T00:00:00Z', '{}')
+  `;
+});
 
 const fetchCalls = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((call) => call.includes("fetch")).length;
@@ -376,6 +421,71 @@ describe("SourceUpdateService", () => {
       assert.equal(error.reason, "unavailable");
       assert.equal(launches.length, 0);
       assert.isFalse(calls.some((call) => call[0] === "systemd-run" && call.includes("--unit")));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("updates nothing automatically while the switch is off", () => {
+    const { layer, calls } = makeService();
+    return Effect.gen(function* () {
+      const service = yield* SourceUpdateService.SourceUpdateService;
+      yield* service.autoUpdate;
+      assert.equal(fetchCalls(calls), 0);
+      assert.deepEqual(scriptStarts(calls), []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "fast-forwards to a new origin/main once, while turns run, leaving upstream alone",
+    () => {
+      const { layer, calls, launches } = makeService({
+        autoSourceUpdate: true,
+        upstreamConflicts: true,
+      });
+      return Effect.gen(function* () {
+        yield* insertRunningTurn;
+        const service = yield* SourceUpdateService.SourceUpdateService;
+        yield* service.autoUpdate;
+        yield* service.autoUpdate;
+        const starts = scriptStarts(calls);
+        assert.equal(starts.length, 1);
+        assert.include(starts[0], "--setenv=T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1");
+        assert.include(starts[0], "--setenv=T3CODE_SOURCE_UPDATE_TARGET=def5678");
+        assert.isFalse(calls.some((call) => call.includes("merge-tree")));
+        assert.equal(launches.length, 0);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("reports a failed automatic run once, with a task and a chat linked to it", () => {
+    const { layer, calls, created, launches, links } = makeService({ autoSourceUpdate: true });
+    return Effect.gen(function* () {
+      const service = yield* SourceUpdateService.SourceUpdateService;
+      yield* service.autoUpdate;
+      const runId = scriptStarts(calls)[0]
+        ?.find((arg) => arg.startsWith("--setenv=T3CODE_SOURCE_UPDATE_RUN_ID="))
+        ?.split("=")[2];
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        `${config.logsDir}/source-update.log`,
+        `[source-update] started ${runId}\nerror TS2322 in server.ts\n[source-update] failed ${runId} 2026-01-02T00:00:00Z Failed while building the server (exit 1).\n`,
+      );
+      yield* service.autoUpdate;
+      yield* service.autoUpdate;
+
+      assert.equal(scriptStarts(calls).length, 1);
+      assert.equal(created.length, 1);
+      assert.equal(created[0]?.title, "Automatic update to def5678 failed");
+      assert.deepEqual(created[0]?.labels, ["kind/build"]);
+      assert.include(created[0]?.body, "Failed while building the server (exit 1).");
+      assert.include(created[0]?.body, "error TS2322 in server.ts");
+      assert.equal(launches.length, 1);
+      assert.equal(launches[0]?.title, "Automatic update to def5678 failed");
+      assert.include(launches[0]?.initialMessage?.text, "T3-30 (t3://tasks/30)");
+      assert.deepEqual(
+        links.map((link) => [link.threadId, link.displayKey]),
+        [[threadId, "T3-30"]],
+      );
     }).pipe(Effect.provide(layer));
   });
 });

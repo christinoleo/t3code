@@ -25,14 +25,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { forkParked } from "../serverActivation.ts";
 import { ACTIVE_RUN_STATUSES } from "../orchestration-v2/ThreadManagementService.ts";
 import {
   SOURCE_CHECKOUT_ENV,
@@ -47,6 +53,16 @@ const FETCH_INTERVAL = Duration.minutes(5);
 // Bounds a run, restart wait included; clients give up on a run that outlives it.
 const SOURCE_UPDATE_MAX_RUNTIME = Duration.minutes(30);
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+const FAILURE_LOG_TAIL_LINES = 60;
+
+/** The commit an automatic update last tried, so it never tries or reports one twice. */
+const AutoUpdateAttempt = Schema.Struct({
+  commit: Schema.String,
+  runId: Schema.String,
+  reported: Schema.Boolean,
+});
+type AutoUpdateAttempt = typeof AutoUpdateAttempt.Type;
+const AutoUpdateAttemptJson = Schema.fromJsonString(AutoUpdateAttempt);
 
 // No tty: a credential prompt would hang until the timeout, so git must fail instead.
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", LANGUAGE: "C" };
@@ -92,6 +108,41 @@ export const parseSourceUpdateLog = (
   return { lastRunId, lastResult };
 };
 
+export const autoUpdateFailureTask = (input: {
+  readonly checkout: string;
+  readonly commit: string;
+  readonly failure: string;
+  readonly tail: string;
+}) => `## Why
+
+The automatic update of the T3 Code server that runs from \`${input.checkout}\` to \`origin/main\` at \`${input.commit}\` failed, so the server still runs its previous build. It will not try that commit again.
+
+${input.failure}
+
+## What Leo sees when it's done
+
+The next commit on \`origin/main\` builds, and the automatic update brings the server onto it.
+
+## Done means
+
+- \`scripts/self-update.sh\`'s steps (\`vp i\`, then \`vp run --filter t3 build\`) succeed on \`main\`, and the failure below no longer happens.
+
+## Known so far
+
+The tail of \`source-update.log\`:
+
+\`\`\`
+${input.tail}
+\`\`\`
+`;
+
+export const autoUpdateFailureMessage = (input: {
+  readonly commit: string;
+  readonly failure: string;
+  readonly task: string;
+}) =>
+  `The automatic update of this server to ${input.commit} failed, and it is back on its previous build: ${input.failure} The task ${input.task} is filed for the factory to fix. Tell me in two or three sentences what failed and which task tracks it, then stop: do not fix it here.`;
+
 /** Whether `/proc/self/cgroup` puts this process inside the systemd unit `service`. */
 export const runsInSystemdUnit = (cgroup: string, service: string): boolean =>
   service.length > 0 &&
@@ -131,6 +182,11 @@ export class SourceUpdateService extends Context.Service<
       input: ServerRunSourceUpdateInput,
     ) => Effect.Effect<ServerRunSourceUpdateResult, ServerSourceUpdateError>;
     readonly cancel: Effect.Effect<void, ServerSourceUpdateError>;
+    /**
+     * With `autoSourceUpdate` on: reports a failed automatic run once, then fast-forwards to a new
+     * `origin/main` commit it has not tried. The server runs it every few minutes.
+     */
+    readonly autoUpdate: Effect.Effect<void>;
   }
 >()("t3/sourceUpdate/SourceUpdateService") {}
 
@@ -156,6 +212,8 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const issues = yield* IssueService.IssueService;
+  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
   const scope = yield* Effect.scope;
 
   if (Option.isNone(checkoutOption)) {
@@ -165,6 +223,7 @@ const make = Effect.gen(function* () {
         return yield* unavailable;
       }),
       cancel: Effect.fail(unavailable),
+      autoUpdate: Effect.void,
     });
   }
   // Projects match on the resolved path, so a trailing slash or a symlink must not differ.
@@ -221,20 +280,22 @@ const make = Effect.gen(function* () {
     }
     if (fetched) yield* Ref.set(fetchedAt, DateTime.formatIso(yield* DateTime.now));
   });
-  // Every client polls status; the remotes are fetched in the background at most once per interval.
-  const fetchRemotesInBackground = Effect.gen(function* () {
+  // The remotes are fetched at most once per interval, by whichever asks first: a client polling
+  // status, in the background, or the automatic update, which waits for it.
+  const claimFetch = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const start = yield* Ref.modify(fetchState, (state) =>
+    return yield* Ref.modify(fetchState, (state) =>
       state.inFlight ||
       (state.startedAtMs !== null && now - state.startedAtMs < Duration.toMillis(FETCH_INTERVAL))
         ? [false, state]
         : [true, { inFlight: true, startedAtMs: now }],
     );
-    if (!start) return;
-    yield* fetchRemotes.pipe(
-      Effect.ensuring(Ref.update(fetchState, (state) => ({ ...state, inFlight: false }))),
-      Effect.forkIn(scope),
-    );
+  });
+  const claimedFetch = fetchRemotes.pipe(
+    Effect.ensuring(Ref.update(fetchState, (state) => ({ ...state, inFlight: false }))),
+  );
+  const fetchRemotesInBackground = Effect.gen(function* () {
+    if (yield* claimFetch) yield* claimedFetch.pipe(Effect.forkIn(scope));
   });
 
   const updateRunning = runner
@@ -369,6 +430,51 @@ const make = Effect.gen(function* () {
     return output.code === 1;
   });
 
+  /** Starts `scripts/self-update.sh` with these extra `--setenv` assignments; returns its run id. */
+  const startScript = Effect.fn("SourceUpdateService.startScript")(function* (
+    extraEnv: ReadonlyArray<string>,
+  ) {
+    yield* fs
+      .makeDirectory(config.logsDir, { recursive: true })
+      .pipe(Effect.mapError(failed(`Could not create ${config.logsDir}.`)));
+    const runId = yield* random.uuidV4();
+    // A transient unit outside the server's cgroup, so the service restart does not kill it.
+    const output = yield* runner
+      .run({
+        command: "systemd-run",
+        args: [
+          "--user",
+          "--unit",
+          UPDATE_UNIT,
+          "--collect",
+          "--quiet",
+          `--working-directory=${checkout}`,
+          `--setenv=${SOURCE_CHECKOUT_ENV}=${checkout}`,
+          `--setenv=${SOURCE_UPDATE_SERVICE_ENV}=${restartService}`,
+          `--setenv=T3CODE_SOURCE_UPDATE_RUN_ID=${runId}`,
+          `--setenv=T3CODE_SOURCE_UPDATE_HOST=${probeHost}`,
+          `--setenv=T3CODE_SOURCE_UPDATE_PORT=${String(config.port)}`,
+          ...extraEnv.map((assignment) => `--setenv=${assignment}`),
+          "-p",
+          `RuntimeMaxSec=${String(Duration.toSeconds(SOURCE_UPDATE_MAX_RUNTIME))}`,
+          // stderr inherits this descriptor; a second one on the file would overwrite it.
+          "-p",
+          `StandardOutput=truncate:${logPath}`,
+          updateProgram,
+          ...updateArgs,
+        ],
+      })
+      .pipe(Effect.mapError(failed("Could not start the update.")));
+    if (output.code !== 0) {
+      return yield* new ServerSourceUpdateError({
+        // Another request started the unit between the check above and this launch.
+        reason: output.stderr.includes("already") ? "update-running" : "failed",
+        detail: `Could not start the update: ${output.stderr.trim() || `systemd-run exited with ${String(output.code)}`}`,
+      });
+    }
+    return runId;
+  });
+
   const update: SourceUpdateService["Service"]["update"] = Effect.fn("SourceUpdateService.update")(
     function* (input) {
       const reason = yield* systemdUnavailableReason;
@@ -391,44 +497,7 @@ const make = Effect.gen(function* () {
           detail: "Agents are working on this server. Updating restarts it and stops their turns.",
         });
       }
-      yield* fs
-        .makeDirectory(config.logsDir, { recursive: true })
-        .pipe(Effect.mapError(failed(`Could not create ${config.logsDir}.`)));
-      const runId = yield* random.uuidV4();
-      // A transient unit outside the server's cgroup, so the service restart does not kill it.
-      const output = yield* runner
-        .run({
-          command: "systemd-run",
-          args: [
-            "--user",
-            "--unit",
-            UPDATE_UNIT,
-            "--collect",
-            "--quiet",
-            `--working-directory=${checkout}`,
-            `--setenv=${SOURCE_CHECKOUT_ENV}=${checkout}`,
-            `--setenv=${SOURCE_UPDATE_SERVICE_ENV}=${restartService}`,
-            `--setenv=T3CODE_SOURCE_UPDATE_RUN_ID=${runId}`,
-            `--setenv=T3CODE_SOURCE_UPDATE_HOST=${probeHost}`,
-            `--setenv=T3CODE_SOURCE_UPDATE_PORT=${String(config.port)}`,
-            "-p",
-            `RuntimeMaxSec=${String(Duration.toSeconds(SOURCE_UPDATE_MAX_RUNTIME))}`,
-            // stderr inherits this descriptor; a second one on the file would overwrite it.
-            "-p",
-            `StandardOutput=truncate:${logPath}`,
-            updateProgram,
-            ...updateArgs,
-          ],
-        })
-        .pipe(Effect.mapError(failed("Could not start the update.")));
-      if (output.code !== 0) {
-        return yield* new ServerSourceUpdateError({
-          // Another request started the unit between the check above and this launch.
-          reason: output.stderr.includes("already") ? "update-running" : "failed",
-          detail: `Could not start the update: ${output.stderr.trim() || `systemd-run exited with ${String(output.code)}`}`,
-        });
-      }
-      return { runId };
+      return { runId: yield* startScript([]) };
     },
   );
 
@@ -446,7 +515,110 @@ const make = Effect.gen(function* () {
     }
   }).pipe(Effect.withSpan("SourceUpdateService.cancel"));
 
-  return SourceUpdateService.of({ status, update, cancel });
+  const attemptPath = path.join(config.logsDir, "source-update-auto.json");
+  const readAttempt = fs.readFileString(attemptPath).pipe(
+    Effect.flatMap(Schema.decodeEffect(AutoUpdateAttemptJson)),
+    Effect.orElseSucceed((): AutoUpdateAttempt | null => null),
+  );
+  const writeAttempt = (attempt: AutoUpdateAttempt) =>
+    Schema.encodeEffect(AutoUpdateAttemptJson)(attempt).pipe(
+      Effect.flatMap((json) => fs.writeFileString(attemptPath, json)),
+    );
+
+  // The factory builds the task; the chat is how T3 notifies the user, on every client.
+  const reportAutoUpdateFailure = Effect.fn("SourceUpdateService.reportAutoUpdateFailure")(
+    function* (commit: string, result: ServerSourceUpdateResult) {
+      const log = yield* fs.readFileString(logPath).pipe(Effect.orElseSucceed(() => ""));
+      const tail = log.trimEnd().split("\n").slice(-FAILURE_LOG_TAIL_LINES).join("\n");
+      const { project } = yield* projects.bootstrap({
+        commandId: CommandId.make(yield* random.uuidV4()),
+        projectId: ProjectId.make(yield* random.uuidV4()),
+        title: path.basename(checkout) || "t3code",
+        workspaceRoot: checkout,
+      });
+      const scope = yield* issues.projectScope(project.id);
+      const title = `Automatic update to ${commit.slice(0, 10)} failed`;
+      const created = yield* issues.create({
+        ...scope,
+        title,
+        body: autoUpdateFailureTask({ checkout, commit, failure: result.message, tail }),
+        labels: ["kind/build"],
+        assignees: [],
+      });
+      const settings = yield* serverSettings.getSettings;
+      const resolved = resolveProjectSettings(settings, project.id, project).settings;
+      const launched = yield* threadLaunch.launch({
+        commandId: CommandId.make(yield* random.uuidV4()),
+        projectId: project.id,
+        title,
+        modelSelection: resolved.textGenerationModelSelection,
+        runtimeMode: resolved.defaultRuntimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        workspaceStrategy: { type: "root" },
+        initialMessage: {
+          text: autoUpdateFailureMessage({
+            commit,
+            failure: result.message,
+            task: `${created.displayKey} (${created.url})`,
+          }),
+          attachments: [],
+        },
+        createdBy: "user",
+        creationSource: "server",
+      });
+      yield* threadIssues.link({
+        threadId: launched.threadId,
+        ref: { ...scope, key: created.key },
+        url: created.url,
+        displayKey: created.displayKey,
+        title,
+        source: "agent",
+      });
+    },
+  );
+
+  const autoUpdateLock = yield* Semaphore.make(1);
+  const autoUpdate: SourceUpdateService["Service"]["autoUpdate"] = Effect.gen(function* () {
+    const settings = yield* serverSettings.getSettings;
+    if (
+      !settings.autoSourceUpdate ||
+      (yield* systemdUnavailableReason) !== null ||
+      (yield* updateRunning)
+    ) {
+      return;
+    }
+    const attempt = yield* readAttempt;
+    if (attempt !== null && !attempt.reported) {
+      // Marked first: a report that fails halfway is not worth a second task.
+      yield* writeAttempt({ ...attempt, reported: true });
+      const run = yield* lastRun;
+      if (run.lastRunId === attempt.runId && run.lastResult?.outcome === "failed") {
+        yield* reportAutoUpdateFailure(attempt.commit, run.lastResult);
+      }
+    }
+    if (yield* claimFetch) yield* claimedFetch;
+    const target = yield* git(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"]);
+    const commit = target.code === 0 ? target.stdout.trim() : "";
+    if (commit === "" || commit === attempt?.commit) return;
+    const behind = yield* git(["rev-list", "--count", `HEAD..${commit}`]).pipe(
+      Effect.map(parseCommitCount),
+    );
+    if (behind === null || behind === 0) return;
+    // Running turns restart too; restart continuation resumes them.
+    const runId = yield* startScript([
+      "T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1",
+      `T3CODE_SOURCE_UPDATE_TARGET=${commit}`,
+    ]);
+    yield* writeAttempt({ commit, runId, reported: false });
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("automatic source update failed", { cause })),
+    autoUpdateLock.withPermit,
+    Effect.withSpan("SourceUpdateService.autoUpdate"),
+  );
+
+  yield* forkParked(autoUpdate.pipe(Effect.repeat(Schedule.spaced(FETCH_INTERVAL))));
+
+  return SourceUpdateService.of({ status, update, cancel, autoUpdate });
 });
 
 export const layer = Layer.effect(SourceUpdateService, make);
