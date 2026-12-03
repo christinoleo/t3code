@@ -1279,6 +1279,38 @@ describe("rightPanelStore", () => {
     }
   });
 
+  it("keeps a workflow run tab per run across a reload and reopens it once closed", async () => {
+    const run = { environmentId: "env:1", runId: "run-7", openedTitle: "T3-29: Deploy" };
+    const surface = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA);
+    const store = useRightPanelStore.getState();
+    store.openWorkflowRun(refA, run);
+    store.open(refA, "diff");
+    store.openWorkflowRun(refA, run);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["workflow-run:env%3A1:run-7", "diff"]);
+    await reloadRightPanelStore();
+    const expected = {
+      id: "workflow-run:env%3A1:run-7",
+      kind: "workflow-run",
+      environmentId: "env:1",
+      runId: "run-7",
+      openedTitle: "T3-29: Deploy",
+    };
+    expect(surface()).toEqual(expected);
+    store.closeSurface(refA, "workflow-run:env%3A1:run-7");
+    await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+      workspaceAvailable: true,
+      openPreview: () => {
+        throw new Error("A workflow run tab must not create a browser session");
+      },
+    });
+    expect(surface()).toEqual(expected);
+  });
+
   it("keeps matching repository and number on different hosts as separate tabs", () => {
     const first = { projectId: "project-a", repository: "acme/api", number: 7, host: "github.com" };
     const second = { ...first, host: "github.example.com" };

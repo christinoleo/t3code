@@ -1050,6 +1050,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         </div>
         <WorkflowRunsAbout
           environmentId={environmentId}
+          panelRef={threadRef}
           item={{
             subject: detail.url,
             pullRequest: {

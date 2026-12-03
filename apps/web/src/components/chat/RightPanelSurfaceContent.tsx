@@ -28,6 +28,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { WorkflowRunPanel } from "../workflows/WorkflowRunPanel";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -241,6 +242,15 @@ export function RightPanelSurfaceContent(props: {
           surface={surface}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
+        />
+      );
+    case "workflow-run":
+      return (
+        <WorkflowRunPanel
+          key={surface.id}
+          panelRef={threadRef}
+          environmentId={surface.environmentId as EnvironmentId}
+          runId={surface.runId}
         />
       );
     case "linked-thread":

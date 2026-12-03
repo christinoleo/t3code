@@ -32,6 +32,7 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
+  "workflow-run",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -109,7 +110,40 @@ export type RightPanelSurface =
    */
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
-  | LinkedThreadSurface;
+  | LinkedThreadSurface
+  | WorkflowRunSurface;
+
+export type WorkflowRunSurface = {
+  id: `workflow-run:${string}`;
+  kind: "workflow-run";
+  environmentId: string;
+  runId: string;
+  openedTitle: string;
+};
+
+function workflowRunSurface(target: {
+  environmentId: string;
+  runId: string;
+  openedTitle: string;
+}): WorkflowRunSurface {
+  return {
+    id: `workflow-run:${encodeURIComponent(target.environmentId)}:${encodeURIComponent(target.runId)}`,
+    kind: "workflow-run",
+    environmentId: target.environmentId,
+    runId: target.runId,
+    openedTitle: target.openedTitle,
+  };
+}
+
+export function decodeWorkflowRunSurface(surface: object): WorkflowRunSurface | null {
+  const { environmentId, runId, openedTitle } = surface as Record<string, unknown>;
+  if (typeof environmentId !== "string" || typeof runId !== "string" || runId === "") return null;
+  return workflowRunSurface({
+    environmentId,
+    runId,
+    openedTitle: typeof openedTitle === "string" ? openedTitle : "",
+  });
+}
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -187,7 +221,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -223,6 +257,10 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
+  openWorkflowRun: (
+    ref: ScopedThreadRef,
+    target: { environmentId: string; runId: string; openedTitle: string },
+  ) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -263,7 +301,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -289,7 +327,14 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
 const singletonSurface = (
   kind: Exclude<
     RightPanelKind,
-    "file" | "preview" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+    | "file"
+    | "preview"
+    | "terminal"
+    | "pull-request"
+    | "issue"
+    | "thread"
+    | "linked-thread"
+    | "workflow-run"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -620,6 +665,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
+                      return decoded === null ? [] : [decoded];
+                    }
+                    if (surface.kind === "workflow-run") {
+                      const decoded = decodeWorkflowRunSurface(surface);
                       return decoded === null ? [] : [decoded];
                     }
                     if (
@@ -976,6 +1025,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 }
               : next;
           }),
+        ),
+      openWorkflowRun: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, workflowRunSurface(target)),
+          ),
         ),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
         set((state) => {

@@ -2524,6 +2524,7 @@
   "ac0de2a59d9c8860": "Enhet",
   "1354df9fb7278843": "Titta på en iOS-simulator eller Android-emulator.",
   "fdcd9643e2e63b15": "Ställ en sidofråga medan tråden fortsätter arbeta.",
+  "987dc6b9898eff50": "Workflow-körning",
   "1944f04b75ddf26d": "Tråd på {label}",
   "314cfeebf191ba0d": "behöver godkännande",
   "4e5b7363441a3831": "behöver input",
@@ -4550,6 +4551,15 @@
   "5c22704c8f35eb62": "Fortsätt på en annan dator",
   "f174b5d3c91658f9": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "619892264737e0aa": "Frågar länkade datorer…",
+  "63e8c7a0ef0513b5": "Relaterade trådar",
+  "05c120510a9b85d8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " misslyckades"
+  ],
   "ac6f0547a17af482": "körs",
   "ff6a691011a6c521": "misslyckad",
   "dcc2eb7f42d0ac64": "stoppad",
@@ -4585,7 +4595,6 @@
   "520c15dbd507b804": "Öppna den överordnade agenten i den här chatten",
   "309b160785f6c473": "Öppna forken i den här chatten",
   "6676cd4b8299663f": "Öppna den överordnade tråden i den här chatten",
-  "63e8c7a0ef0513b5": "Relaterade trådar",
   "9996d9dac573001a": "Öppna på {label}",
   "15a601a94893277f": "Kunde inte öppna den överordnade tråden",
   "5eb43f554a5b7a58": "Den överordnade tråden togs bort",
@@ -4608,14 +4617,6 @@
   "d52abd756b3da5ee": "Fler trådåtgärder",
   "a65861ad58565591": "Sidochattar · {runningSideChats} körs",
   "dc28386e0a961d4d": "Sidochattar",
-  "05c120510a9b85d8": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " misslyckades"
-  ],
   "0bc72950072ee1aa": [
     "på ",
     {
@@ -13277,15 +13278,19 @@
     },
     " kräver en anledning."
   ],
+  "5459bf696a187c26": "Kunde inte läsa in arbetsflödeskörningarna",
+  "d57c35d43b0f163a": "Den här körningen finns inte här",
+  "c440c93e3a105306": "Den här miljön har ingen körning med den länken.",
+  "2400254d362de84d": "Läser in arbetsflödeskörningar…",
+  "f9919819866f0304": "Öppna i Workflows",
   "46d614fa7b4bf1e5": "Arbetsflödeskörningar",
+  "2c0f286e0418461d": "Tidigare körningar",
   "a18721fa8f328361": "Behöver dig",
   "bbf24e7920c1e86b": "Körs",
   "8d6e18d2ad832db6": "Alla",
   "f25af5332ffc3734": "Inget väntar på dig.",
   "c3f0119b8d6231f8": "Inget körs.",
   "33028dfc1229eaa6": "Inga körningar än.",
-  "5459bf696a187c26": "Kunde inte läsa in arbetsflödeskörningarna",
-  "d57c35d43b0f163a": "Den här körningen finns inte här",
   "b9aae2f7cdb1a379": "Inga arbetsflödeskörningar än",
   "45a94c724845ec1d": "Övrigt",
   "8f15f66e545af7c0": "Vilka körningar",
@@ -13297,7 +13302,6 @@
   "e4d1316c85ed7066": "Inga frågor av den här typen väntar på dig.",
   "156ff7b625287a1e": "Dölj överhoppade",
   "69b985b97ab45e6b": "Visa överhoppade ({count})",
-  "2400254d362de84d": "Läser in arbetsflödeskörningar…",
   "cae5c3205c01d062": [
     {
       "t": "span",

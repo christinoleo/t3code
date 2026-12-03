@@ -2524,6 +2524,7 @@
   "ac0de2a59d9c8860": "Urządzenie",
   "1354df9fb7278843": "Oglądaj symulator iOS lub emulator Android.",
   "fdcd9643e2e63b15": "Zadaj poboczne pytanie, podczas gdy ten wątek dalej pracuje.",
+  "987dc6b9898eff50": "Przebieg workflow",
   "1944f04b75ddf26d": "Wątek na {label}",
   "314cfeebf191ba0d": "wymaga zatwierdzenia",
   "4e5b7363441a3831": "wymaga danych wejściowych",
@@ -4551,6 +4552,15 @@
   "5c22704c8f35eb62": "Kontynuuj na innym komputerze",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "619892264737e0aa": "Odpytywanie powiązanych komputerów…",
+  "63e8c7a0ef0513b5": "Powiązane wątki",
+  "05c120510a9b85d8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " zakończone niepowodzeniem"
+  ],
   "ac6f0547a17af482": "w toku",
   "ff6a691011a6c521": "zakończone niepowodzeniem",
   "dcc2eb7f42d0ac64": "zatrzymane",
@@ -4586,7 +4596,6 @@
   "520c15dbd507b804": "Otwórz agenta nadrzędnego w tym czacie",
   "309b160785f6c473": "Otwórz fork w tym czacie",
   "6676cd4b8299663f": "Otwórz wątek nadrzędny w tym czacie",
-  "63e8c7a0ef0513b5": "Powiązane wątki",
   "9996d9dac573001a": "Otwórz na {label}",
   "15a601a94893277f": "Nie udało się otworzyć wątku nadrzędnego",
   "5eb43f554a5b7a58": "Wątek nadrzędny został usunięty",
@@ -4609,14 +4618,6 @@
   "d52abd756b3da5ee": "Więcej akcji wątku",
   "a65861ad58565591": "Czaty boczne · {runningSideChats} w toku",
   "dc28386e0a961d4d": "Czaty boczne",
-  "05c120510a9b85d8": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " zakończone niepowodzeniem"
-  ],
   "0bc72950072ee1aa": [
     "na ",
     {
@@ -13278,15 +13279,19 @@
     },
     " wymaga podania powodu."
   ],
+  "5459bf696a187c26": "Nie udało się wczytać uruchomień workflowów",
+  "d57c35d43b0f163a": "Tego uruchomienia tu nie ma",
+  "c440c93e3a105306": "To środowisko nie ma przebiegu z tym linkiem.",
+  "2400254d362de84d": "Wczytywanie uruchomień workflowów…",
+  "f9919819866f0304": "Otwórz w Workflows",
   "46d614fa7b4bf1e5": "Uruchomienia workflowów",
+  "2c0f286e0418461d": "Poprzednie przebiegi",
   "a18721fa8f328361": "Potrzebuje Ciebie",
   "bbf24e7920c1e86b": "Działa",
   "8d6e18d2ad832db6": "Wszystkie",
   "f25af5332ffc3734": "Nic nie czeka na Ciebie.",
   "c3f0119b8d6231f8": "Nic nie działa.",
   "33028dfc1229eaa6": "Nie ma jeszcze uruchomień.",
-  "5459bf696a187c26": "Nie udało się wczytać uruchomień workflowów",
-  "d57c35d43b0f163a": "Tego uruchomienia tu nie ma",
   "b9aae2f7cdb1a379": "Nie ma jeszcze uruchomień workflowów",
   "45a94c724845ec1d": "Inne",
   "8f15f66e545af7c0": "Które uruchomienia",
@@ -13298,7 +13303,6 @@
   "e4d1316c85ed7066": "Żadne pytania tego rodzaju nie czekają na Ciebie.",
   "156ff7b625287a1e": "Ukryj pominięte",
   "69b985b97ab45e6b": "Pokaż {count} pominiętych",
-  "2400254d362de84d": "Wczytywanie uruchomień workflowów…",
   "cae5c3205c01d062": [
     {
       "t": "span",

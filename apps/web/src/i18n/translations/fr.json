@@ -2524,6 +2524,7 @@
   "ac0de2a59d9c8860": "Appareil",
   "1354df9fb7278843": "Regardez un simulateur iOS ou un émulateur Android.",
   "fdcd9643e2e63b15": "Posez une question annexe pendant que ce fil continue de travailler.",
+  "987dc6b9898eff50": "Exécution de workflow",
   "1944f04b75ddf26d": "Fil sur {label}",
   "314cfeebf191ba0d": "approbation requise",
   "4e5b7363441a3831": "réponse requise",
@@ -4550,6 +4551,15 @@
   "5c22704c8f35eb62": "Continuer sur une autre machine",
   "f174b5d3c91658f9": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
   "619892264737e0aa": "Interrogation des machines associées…",
+  "63e8c7a0ef0513b5": "Fils liés",
+  "05c120510a9b85d8": [
+    "Échec de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "ac6f0547a17af482": "en cours",
   "ff6a691011a6c521": "en échec",
   "dcc2eb7f42d0ac64": "arrêtée",
@@ -4585,7 +4595,6 @@
   "520c15dbd507b804": "Ouvrir l’agent parent dans cette discussion",
   "309b160785f6c473": "Ouvrir le fork dans cette discussion",
   "6676cd4b8299663f": "Ouvrir le fil parent dans cette discussion",
-  "63e8c7a0ef0513b5": "Fils liés",
   "9996d9dac573001a": "Ouvrir sur {label}",
   "15a601a94893277f": "Impossible d’ouvrir le fil parent",
   "5eb43f554a5b7a58": "Le fil parent a été supprimé",
@@ -4608,14 +4617,6 @@
   "d52abd756b3da5ee": "Plus d’actions sur le fil",
   "a65861ad58565591": "Discussions annexes · {runningSideChats} en cours",
   "dc28386e0a961d4d": "Discussions annexes",
-  "05c120510a9b85d8": [
-    "Échec de ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "0bc72950072ee1aa": [
     "sur ",
     {
@@ -13269,15 +13270,19 @@
     },
     " nécessite une raison."
   ],
+  "5459bf696a187c26": "Impossible de charger les exécutions de workflow",
+  "d57c35d43b0f163a": "Cette exécution n’est pas ici",
+  "c440c93e3a105306": "Cet environnement n'a aucune exécution avec ce lien.",
+  "2400254d362de84d": "Chargement des exécutions de workflow…",
+  "f9919819866f0304": "Ouvrir dans Workflows",
   "46d614fa7b4bf1e5": "Exécutions de workflow",
+  "2c0f286e0418461d": "Exécutions précédentes",
   "a18721fa8f328361": "Vous attendent",
   "bbf24e7920c1e86b": "En cours",
   "8d6e18d2ad832db6": "Toutes",
   "f25af5332ffc3734": "Rien n’attend votre réponse.",
   "c3f0119b8d6231f8": "Rien n’est en cours.",
   "33028dfc1229eaa6": "Aucune exécution pour l’instant.",
-  "5459bf696a187c26": "Impossible de charger les exécutions de workflow",
-  "d57c35d43b0f163a": "Cette exécution n’est pas ici",
   "b9aae2f7cdb1a379": "Aucune exécution de workflow pour l’instant",
   "45a94c724845ec1d": "Autres",
   "8f15f66e545af7c0": "Quelles exécutions",
@@ -13289,7 +13294,6 @@
   "e4d1316c85ed7066": "Aucune question de ce type ne vous attend.",
   "156ff7b625287a1e": "Masquer les éléments ignorés",
   "69b985b97ab45e6b": "Afficher {count} ignorés",
-  "2400254d362de84d": "Chargement des exécutions de workflow…",
   "cae5c3205c01d062": [
     {
       "t": "span",

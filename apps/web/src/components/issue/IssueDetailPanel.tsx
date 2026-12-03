@@ -797,6 +797,7 @@ export function IssueDetailPanel({
 
           <WorkflowRunsAbout
             environmentId={environmentId}
+            panelRef={threadRef}
             item={{
               subject: detail.url,
               issue: { ...reference, host: reference.host ?? detail.host },

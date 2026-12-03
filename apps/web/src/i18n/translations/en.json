@@ -2524,6 +2524,7 @@
   "ac0de2a59d9c8860": "Device",
   "1354df9fb7278843": "Watch an iOS Simulator or Android Emulator.",
   "fdcd9643e2e63b15": "Ask a side question while this thread keeps working.",
+  "987dc6b9898eff50": "Workflow run",
   "1944f04b75ddf26d": "Thread on {label}",
   "314cfeebf191ba0d": "needs approval",
   "4e5b7363441a3831": "needs input",
@@ -4551,6 +4552,15 @@
   "5c22704c8f35eb62": "Continue on another machine",
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "619892264737e0aa": "Asking linked machines…",
+  "63e8c7a0ef0513b5": "Related threads",
+  "05c120510a9b85d8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " failed"
+  ],
   "ac6f0547a17af482": "running",
   "ff6a691011a6c521": "failed",
   "dcc2eb7f42d0ac64": "stopped",
@@ -4586,7 +4596,6 @@
   "520c15dbd507b804": "Open parent agent in this chat",
   "309b160785f6c473": "Open fork in this chat",
   "6676cd4b8299663f": "Open parent thread in this chat",
-  "63e8c7a0ef0513b5": "Related threads",
   "9996d9dac573001a": "Open on {label}",
   "15a601a94893277f": "Could not open the parent thread",
   "5eb43f554a5b7a58": "The parent thread was deleted",
@@ -4609,14 +4618,6 @@
   "d52abd756b3da5ee": "More thread actions",
   "a65861ad58565591": "Side chats · {runningSideChats} running",
   "dc28386e0a961d4d": "Side chats",
-  "05c120510a9b85d8": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " failed"
-  ],
   "0bc72950072ee1aa": [
     "on ",
     {
@@ -13278,15 +13279,19 @@
     },
     " needs a reason."
   ],
+  "5459bf696a187c26": "Could not load workflow runs",
+  "d57c35d43b0f163a": "This run is not here",
+  "c440c93e3a105306": "This environment has no run with that link.",
+  "2400254d362de84d": "Loading workflow runs…",
+  "f9919819866f0304": "Open in Workflows",
   "46d614fa7b4bf1e5": "Workflow runs",
+  "2c0f286e0418461d": "Previous runs",
   "a18721fa8f328361": "Needs you",
   "bbf24e7920c1e86b": "Running",
   "8d6e18d2ad832db6": "All",
   "f25af5332ffc3734": "Nothing waits on you.",
   "c3f0119b8d6231f8": "Nothing is running.",
   "33028dfc1229eaa6": "No runs yet.",
-  "5459bf696a187c26": "Could not load workflow runs",
-  "d57c35d43b0f163a": "This run is not here",
   "b9aae2f7cdb1a379": "No workflow runs yet",
   "45a94c724845ec1d": "Other",
   "8f15f66e545af7c0": "Which runs",
@@ -13298,7 +13303,6 @@
   "e4d1316c85ed7066": "No questions of this kind wait on you.",
   "156ff7b625287a1e": "Hide skipped",
   "69b985b97ab45e6b": "Show {count} skipped",
-  "2400254d362de84d": "Loading workflow runs…",
   "cae5c3205c01d062": [
     {
       "t": "span",

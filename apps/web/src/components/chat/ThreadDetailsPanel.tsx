@@ -7,7 +7,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
@@ -302,6 +302,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 <WorkflowRunsAbout
                   environmentId={props.environmentId}
                   item={{ subject: props.threadId }}
+                  panelRef={scopeThreadRef(props.environmentId, props.threadId)}
                 />
               </>
             ) : null,
