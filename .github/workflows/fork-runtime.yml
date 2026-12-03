@@ -189,6 +189,6 @@ jobs:
             grep -qxF "$(basename "$file")" <<<"$existing" || gh release upload "$TAG" -R "$REPO" "$file"
           done
           gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name' |
-            grep -v "^t3-$version-" |
+            { grep -v "^t3-$version-" || true; } |
             xargs -r -n1 gh release delete-asset "$TAG" -R "$REPO" -y
           gh release edit "$TAG" -R "$REPO" --notes "Prebuilt t3 archives of main at $GITHUB_SHA."
