@@ -171,9 +171,19 @@ ${input.tail}
 const autoUpdateFailureMessage = (input: {
   readonly commit: string;
   readonly failure: string;
-  readonly task: string;
-}) =>
-  `The automatic update to ${input.commit} failed, and the machines that did not take it are on their previous runtime: ${input.failure} The task ${input.task} is filed for the factory to fix. Tell me in two or three sentences what failed and which task tracks it, then stop: do not fix it here.`;
+  readonly task: string | null;
+  readonly tail: string;
+}) => `The automatic update to ${input.commit} failed, and the machines that did not take it are on their previous runtime: ${input.failure} ${
+  input.task === null
+    ? "No task could be filed for it: this project has no issue tracker that takes tasks."
+    : `The task ${input.task} is filed for the factory to fix.`
+} Tell me in two or three sentences what failed${input.task === null ? "" : " and which task tracks it"}, then stop: do not fix it here.
+
+The tail of source-update.log:
+
+\`\`\`
+${input.tail}
+\`\`\``;
 
 const AUTO_DEPLOY_SCRIPT = ["workflow", "skills", "ak", "update-t3", "auto-deploy.sh"];
 
@@ -352,12 +362,10 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const lastRun = fs
-    .readFileString(logPath)
-    .pipe(
-      Effect.map(parseSourceUpdateLog),
-      Effect.orElseSucceed(() => parseSourceUpdateLog("")),
-    );
+  const lastRun = fs.readFileString(logPath).pipe(
+    Effect.map(parseSourceUpdateLog),
+    Effect.orElseSucceed(() => parseSourceUpdateLog("")),
+  );
 
   const claudeProvider = providers.getProviders.pipe(
     Effect.map((list) =>
@@ -588,15 +596,24 @@ const make = Effect.gen(function* () {
         title: path.basename(checkout) || "t3code",
         workspaceRoot: checkout,
       });
-      const scope = yield* issues.projectScope(project.id);
       const title = `Automatic update to ${commit.slice(0, 10)} failed`;
-      const created = yield* issues.create({
-        ...scope,
-        title,
-        body: autoUpdateFailureTask({ checkout, commit, failure: result.message, tail }),
-        labels: ["kind/build"],
-        assignees: [],
-      });
+      // The chat is the notification, so a project without a tracker still gets it.
+      const filed = yield* Effect.gen(function* () {
+        const scope = yield* issues.projectScope(project.id);
+        const created = yield* issues.create({
+          ...scope,
+          title,
+          body: autoUpdateFailureTask({ checkout, commit, failure: result.message, tail }),
+          labels: ["kind/build"],
+          assignees: [],
+        });
+        return { scope, created };
+      }).pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning("could not file the automatic update failure task", { cause }),
+        ),
+        Effect.option,
+      );
       const settings = yield* serverSettings.getSettings;
       const resolved = resolveProjectSettings(settings, project.id, project).settings;
       const launched = yield* threadLaunch.launch({
@@ -611,13 +628,19 @@ const make = Effect.gen(function* () {
           text: autoUpdateFailureMessage({
             commit,
             failure: result.message,
-            task: `${created.displayKey} (${created.url})`,
+            task: Option.match(filed, {
+              onNone: () => null,
+              onSome: ({ created }) => `${created.displayKey} (${created.url})`,
+            }),
+            tail,
           }),
           attachments: [],
         },
         createdBy: "user",
         creationSource: "server",
       });
+      if (Option.isNone(filed)) return;
+      const { scope, created } = filed.value;
       yield* threadIssues.link({
         threadId: launched.threadId,
         ref: { ...scope, key: created.key },

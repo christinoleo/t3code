@@ -65,7 +65,6 @@ export function SourceUpdateStatus({
   );
 }
 
-/** The commit the last automatic update deployed, and how each machine took it. */
 function AutomaticRunMachines({
   status,
   target,

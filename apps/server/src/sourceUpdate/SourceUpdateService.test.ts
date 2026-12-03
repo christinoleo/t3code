@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   IssueTrackerKind,
+  IssueUnavailableError,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -64,6 +65,7 @@ const makeService = (
     readonly providers?: ReadonlyArray<ServerProvider>;
     readonly upstreamConflicts?: boolean;
     readonly autoSourceUpdate?: boolean;
+    readonly noTracker?: boolean;
     /** Every fetch waits on this, so a test can hold one in flight. */
     readonly fetchGate?: Deferred.Deferred<void>;
   } = {},
@@ -152,12 +154,14 @@ const makeService = (
         }),
         Layer.mock(IssueService.IssueService)({
           projectScope: (id) =>
-            Effect.succeed({
-              projectId: id,
-              tracker: IssueTrackerKind.make("t3"),
-              host: "t3",
-              scope: id,
-            }),
+            options.noTracker === true
+              ? Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }))
+              : Effect.succeed({
+                  projectId: id,
+                  tracker: IssueTrackerKind.make("t3"),
+                  host: "t3",
+                  scope: id,
+                }),
           create: (input) => {
             created.push(input);
             return Effect.succeed({ key: "30", displayKey: "T3-30", url: "t3://tasks/30" });
@@ -500,9 +504,8 @@ describe("SourceUpdateService", () => {
     },
   );
 
-  it.effect("reports a failed automatic run once, with a task and a chat linked to it", () => {
-    const { layer, calls, created, launches, links } = makeService({ autoSourceUpdate: true });
-    return Effect.gen(function* () {
+  const failAutomaticRun = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
+    Effect.gen(function* () {
       const service = yield* SourceUpdateService.SourceUpdateService;
       yield* service.autoUpdate;
       const runId = scriptStarts(calls)[0]
@@ -516,6 +519,12 @@ describe("SourceUpdateService", () => {
       );
       yield* service.autoUpdate;
       yield* service.autoUpdate;
+    });
+
+  it.effect("reports a failed automatic run once, with a task and a chat linked to it", () => {
+    const { layer, calls, created, launches, links } = makeService({ autoSourceUpdate: true });
+    return Effect.gen(function* () {
+      yield* failAutomaticRun(calls);
 
       assert.equal(scriptStarts(calls).length, 1);
       assert.equal(created.length, 1);
@@ -529,10 +538,26 @@ describe("SourceUpdateService", () => {
       assert.equal(launches.length, 1);
       assert.equal(launches[0]?.title, "Automatic update to def5678 failed");
       assert.include(launches[0]?.initialMessage?.text, "T3-30 (t3://tasks/30)");
+      assert.include(launches[0]?.initialMessage?.text, "error TS2322 in server.ts");
       assert.deepEqual(
         links.map((link) => [link.threadId, link.displayKey]),
         [[threadId, "T3-30"]],
       );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("still opens the failure chat when the project has no issue tracker", () => {
+    const { layer, calls, created, launches, links } = makeService({
+      autoSourceUpdate: true,
+      noTracker: true,
+    });
+    return Effect.gen(function* () {
+      yield* failAutomaticRun(calls);
+      assert.equal(created.length, 0);
+      assert.equal(launches.length, 1);
+      assert.include(launches[0]?.initialMessage?.text, "No task could be filed");
+      assert.include(launches[0]?.initialMessage?.text, "error TS2322 in server.ts");
+      assert.deepEqual(links, []);
     }).pipe(Effect.provide(layer));
   });
 });
