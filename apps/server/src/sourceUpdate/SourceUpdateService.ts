@@ -337,20 +337,24 @@ const make = Effect.gen(function* () {
     }
     if (fetched) yield* Ref.set(fetchedAt, DateTime.formatIso(yield* DateTime.now));
   });
-  const claimFetch = Effect.gen(function* () {
-    const now = yield* Clock.currentTimeMillis;
-    return yield* Ref.modify(fetchState, (state) =>
-      state.inFlight ||
-      (state.startedAtMs !== null && now - state.startedAtMs < Duration.toMillis(FETCH_INTERVAL))
-        ? [false, state]
-        : [true, { inFlight: true, startedAtMs: now }],
-    );
-  });
+  // `recent` lets a fetch from the last interval stand in for this one.
+  const claimFetch = (recent: boolean) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      return yield* Ref.modify(fetchState, (state) =>
+        state.inFlight ||
+        (recent &&
+          state.startedAtMs !== null &&
+          now - state.startedAtMs < Duration.toMillis(FETCH_INTERVAL))
+          ? [false, state]
+          : [true, { inFlight: true, startedAtMs: now }],
+      );
+    });
   const claimedFetch = fetchRemotes.pipe(
     Effect.ensuring(Ref.update(fetchState, (state) => ({ ...state, inFlight: false }))),
   );
   const fetchRemotesInBackground = Effect.gen(function* () {
-    if (yield* claimFetch) yield* claimedFetch.pipe(Effect.forkIn(scope));
+    if (yield* claimFetch(true)) yield* claimedFetch.pipe(Effect.forkIn(scope));
   });
 
   const updateRunning = runner
@@ -679,7 +683,8 @@ const make = Effect.gen(function* () {
     if (attempt !== null && failure !== null) {
       yield* reportAutoUpdateFailure(attempt.commit, failure);
     }
-    if (yield* claimFetch) yield* claimedFetch;
+    // Status polls fetch too; their window must not delay a deploy by another interval.
+    if (yield* claimFetch(false)) yield* claimedFetch;
     const target = yield* git(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"]);
     const commit = target.code === 0 ? target.stdout.trim() : "";
     if (commit === "" || commit === attempt?.commit) return;

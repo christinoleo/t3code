@@ -469,6 +469,17 @@ describe("SourceUpdateService", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("fetches on every automatic check, even right after another fetch", () => {
+    const { layer, calls } = makeService({ autoSourceUpdate: true });
+    return Effect.gen(function* () {
+      const service = yield* SourceUpdateService.SourceUpdateService;
+      yield* service.autoUpdate;
+      const before = fetchCalls(calls);
+      yield* service.autoUpdate;
+      assert.isAbove(fetchCalls(calls), before);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("updates nothing automatically while the switch is off", () => {
     const { layer, calls } = makeService();
     return Effect.gen(function* () {
