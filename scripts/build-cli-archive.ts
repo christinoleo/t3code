@@ -261,6 +261,60 @@ const stageWebClient = Effect.fn("stageWebClient")(function* (source: string, ta
   }
 });
 
+const ubuntuLibatomicSource = Effect.fn("ubuntuLibatomicSource")(function* (source: string) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const owner = yield* spawner
+    .string(ChildProcess.make("dpkg-query", ["-S", source]))
+    .pipe(Effect.orElseSucceed(() => ""));
+  // Keep the arch qualifier so a second installed arch cannot add its own line.
+  const [, qualifiedPkg, pkg] = /^(([^:\s]+)(?::[^:\s]+)?): /.exec(owner) ?? [];
+  if (!qualifiedPkg || !pkg) return undefined;
+  const versions = yield* spawner.string(
+    ChildProcess.make("dpkg-query", [
+      "-W",
+      "-f=${Version} ${source:Package} ${source:Version}",
+      qualifiedPkg,
+    ]),
+  );
+  const [version, sourcePackage, sourceVersion] = versions.trim().split(" ");
+  if (!version || !sourcePackage || !sourceVersion) return undefined;
+  return [
+    `libatomic.so.1 is copied from the Ubuntu package ${pkg} ${version}.`,
+    `Source: https://launchpad.net/ubuntu/+source/${sourcePackage}/${sourceVersion}`,
+  ];
+});
+
+const pacmanOwner = (owner: string) => {
+  const [, name, version] = / is owned by (\S+) (\S+)\s*$/.exec(owner) ?? [];
+  return name && version ? { name, version } : undefined;
+};
+
+/** `owner` is `pacman -Qo` output; `desc` is the package's entry in pacman's local database. */
+export function archLinuxLibatomicSource(owner: string, desc: string) {
+  const pkg = pacmanOwner(owner);
+  const base = /^%BASE%\n(\S+)/m.exec(desc)?.[1];
+  if (!pkg || !base) return undefined;
+  // Arch's packaging repos tag each release with the epoch's colon as a dash.
+  return [
+    `libatomic.so.1 is copied from the Arch Linux package ${pkg.name} ${pkg.version}.`,
+    `Source: https://gitlab.archlinux.org/archlinux/packaging/packages/${base}/-/tree/${pkg.version.replace(":", "-")}`,
+  ];
+}
+
+const pacmanLibatomicSource = Effect.fn("pacmanLibatomicSource")(function* (source: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const owner = yield* spawner
+    .string(ChildProcess.make("pacman", ["-Qo", source]))
+    .pipe(Effect.orElseSucceed(() => ""));
+  const pkg = pacmanOwner(owner);
+  if (!pkg) return undefined;
+  const desc = yield* fs
+    .readFileString(`/var/lib/pacman/local/${pkg.name}-${pkg.version}/desc`)
+    .pipe(Effect.orElseSucceed(() => ""));
+  return archLinuxLibatomicSource(owner, desc);
+});
+
 /** Node links libatomic.so.1, which Ubuntu server and container images lack, so t3 carries its own. */
 const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input: {
   readonly repoRoot: string;
@@ -282,38 +336,21 @@ const bundleLinuxLibatomic = Effect.fn("bundleLinuxLibatomic")(function* (input:
   yield* fs.copyFile(source, path.join(input.contentDir, "lib/libatomic.so.1"));
 
   // libatomic is GPL-3.0-or-later WITH GCC-exception-3.1, so its terms and source travel with it.
-  const owner = yield* spawner.string(
-    ChildProcess.make("dpkg-query", ["-S", yield* fs.realPath(source)]),
-  );
-  // Keep the arch qualifier so a second installed arch cannot add its own line.
-  const [, qualifiedPkg, pkg] = /^(([^:\s]+)(?::[^:\s]+)?): /.exec(owner) ?? [];
-  const versions = qualifiedPkg
-    ? yield* spawner.string(
-        ChildProcess.make("dpkg-query", [
-          "-W",
-          "-f=${Version} ${source:Package} ${source:Version}",
-          qualifiedPkg,
-        ]),
-      )
-    : "";
-  const [version, sourcePackage, sourceVersion] = versions.trim().split(" ");
-  if (!pkg || !version || !sourcePackage || !sourceVersion) {
-    return yield* new CliArchiveInputMissingError({
-      inputPath: `dpkg package for ${source}`,
-      hint: "The archive copies libatomic's license and source reference from its Ubuntu package.",
-    });
-  }
-  const header = [
-    `libatomic.so.1 is copied from the Ubuntu package ${pkg} ${version}.`,
-    `Source: https://launchpad.net/ubuntu/+source/${sourcePackage}/${sourceVersion}`,
-  ].join("\n");
+  const realSource = yield* fs.realPath(source);
+  const header =
+    (yield* ubuntuLibatomicSource(realSource)) ??
+    (yield* pacmanLibatomicSource(realSource)) ??
+    (yield* new CliArchiveInputMissingError({
+      inputPath: `dpkg or pacman package for ${source}`,
+      hint: "The archive copies libatomic's license and source reference from its package.",
+    }));
   // Vendored because CI runner images strip /usr/share/doc.
   const license = yield* fs.readFileString(
     path.join(input.repoRoot, "scripts/licenses/libatomic.LICENSE"),
   );
   yield* fs.writeFileString(
     path.join(input.contentDir, "lib/libatomic.so.1.LICENSE"),
-    `${header}\n\n${license}`,
+    `${header.join("\n")}\n\n${license}`,
   );
 
   // RUNPATH resolves through symlinks and is not inherited by child processes, unlike LD_LIBRARY_PATH.

@@ -9,7 +9,11 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import {
+  archLinuxLibatomicSource,
+  awaitCliNotarization,
+  signMacArchiveContents,
+} from "./build-cli-archive.ts";
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -213,4 +217,28 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
   );
+});
+
+it("names the Arch Linux package and source that libatomic came from", () => {
+  assert.deepEqual(
+    archLinuxLibatomicSource(
+      "/usr/lib/libatomic.so.1.2.0 is owned by libatomic 16.2.1+r23+gd564253eb6c8-1\n",
+      "%NAME%\nlibatomic\n\n%VERSION%\n16.2.1+r23+gd564253eb6c8-1\n\n%BASE%\ngcc\n\n",
+    ),
+    [
+      "libatomic.so.1 is copied from the Arch Linux package libatomic 16.2.1+r23+gd564253eb6c8-1.",
+      "Source: https://gitlab.archlinux.org/archlinux/packaging/packages/gcc/-/tree/16.2.1+r23+gd564253eb6c8-1",
+    ],
+  );
+  assert.deepEqual(
+    archLinuxLibatomicSource(
+      "/usr/lib/libatomic.so.1 is owned by libatomic 1:2.0-1",
+      "%BASE%\ngcc\n",
+    ),
+    [
+      "libatomic.so.1 is copied from the Arch Linux package libatomic 1:2.0-1.",
+      "Source: https://gitlab.archlinux.org/archlinux/packaging/packages/gcc/-/tree/1-2.0-1",
+    ],
+  );
+  assert.isUndefined(archLinuxLibatomicSource("error: No package owns /x", ""));
 });
