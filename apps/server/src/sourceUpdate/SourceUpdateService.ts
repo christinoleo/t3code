@@ -338,18 +338,17 @@ const make = Effect.gen(function* () {
     if (fetched) yield* Ref.set(fetchedAt, DateTime.formatIso(yield* DateTime.now));
   });
   // `recent` lets a fetch from the last interval stand in for this one.
-  const claimFetch = (recent: boolean) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      return yield* Ref.modify(fetchState, (state) =>
-        state.inFlight ||
-        (recent &&
-          state.startedAtMs !== null &&
-          now - state.startedAtMs < Duration.toMillis(FETCH_INTERVAL))
-          ? [false, state]
-          : [true, { inFlight: true, startedAtMs: now }],
-      );
-    });
+  const claimFetch = Effect.fn("SourceUpdateService.claimFetch")(function* (recent: boolean) {
+    const now = yield* Clock.currentTimeMillis;
+    return yield* Ref.modify(fetchState, (state) =>
+      state.inFlight ||
+      (recent &&
+        state.startedAtMs !== null &&
+        now - state.startedAtMs < Duration.toMillis(FETCH_INTERVAL))
+        ? [false, state]
+        : [true, { inFlight: true, startedAtMs: now }],
+    );
+  });
   const claimedFetch = fetchRemotes.pipe(
     Effect.ensuring(Ref.update(fetchState, (state) => ({ ...state, inFlight: false }))),
   );
