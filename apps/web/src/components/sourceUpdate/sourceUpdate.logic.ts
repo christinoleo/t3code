@@ -35,10 +35,10 @@ type SettledPhase = Extract<SourceUpdatePhase, { kind: "succeeded" | "failed" }>
 const IDLE: SourceUpdatePhase = { kind: "idle" };
 
 /**
- * The server stops a run after 30 minutes (RuntimeMaxSec), restart wait included. A run that has
- * not reported back by then will not: the server it would report to did not come back.
+ * The server stops a run after 120 minutes (RuntimeMaxSec). A run that has not reported back by
+ * then will not: the server it would report to did not come back.
  */
-export const SOURCE_UPDATE_GIVE_UP_MS = 32 * 60_000;
+export const SOURCE_UPDATE_GIVE_UP_MS = 122 * 60_000;
 
 /** How the run the server last logged ended, or null while none has. */
 function settledRun(

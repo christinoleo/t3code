@@ -52,7 +52,6 @@ vi.mock("~/state/query", () => ({
   }),
 }));
 
-vi.mock("./sourceUpdate/useUpdateAfterPull", () => ({ useUpdateAfterPull: () => () => {} }));
 vi.mock("~/state/sourceControlActions", () => ({
   useGitStackedAction: () => ({ run: commit.run }),
   useSourceControlActionRunning: vi.fn(),

@@ -44,18 +44,15 @@ import { forkParked } from "../serverActivation.ts";
 import { ACTIVE_RUN_STATUSES } from "../orchestration-v2/ThreadManagementService.ts";
 import {
   SOURCE_CHECKOUT_ENV,
-  SOURCE_UPDATE_SERVICE_ENV,
   sourceCheckoutConfig,
   sourceUpdateCommandConfig,
-  sourceUpdateServiceConfig,
 } from "./sourceCheckout.ts";
 
 const UPDATE_UNIT = "t3code-source-update";
 const FETCH_INTERVAL = Duration.minutes(5);
-// Bounds a run, restart wait included; clients give up on a run that outlives it.
-const SOURCE_UPDATE_MAX_RUNTIME = Duration.minutes(30);
-// Building three archives (one on engage) and copying them at a capped rate takes far longer.
-const AUTO_UPDATE_MAX_RUNTIME = Duration.minutes(120);
+// Building three archives (one on engage) and copying them at a capped rate; clients give up on a
+// run that outlives it.
+const SOURCE_UPDATE_MAX_RUNTIME = Duration.minutes(120);
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const FAILURE_LOG_TAIL_LINES = 60;
 
@@ -88,8 +85,8 @@ const RESULT_LINE = /^\[source-update\] (succeeded|failed) (\S+) (\S+)(?: (.*))?
 const MACHINE_LINE = /^\[deploy\] (\S+): (succeeded|failed|unreachable): (.*)$/;
 
 /**
- * The run the update log last holds: `scripts/self-update.sh` or the update-t3 skill's
- * `auto-deploy.sh`, with the commit and machines of the latter, and its outcome once it wrote one.
+ * The run the update log last holds: the update-t3 skill's `auto-deploy.sh`, which Update's
+ * `scripts/self-update.sh` ends in, with its commit, machines, and outcome once it wrote one.
  */
 export const parseSourceUpdateLog = (
   log: string,
@@ -192,11 +189,6 @@ const AUTO_DEPLOY_SCRIPT = ["workflow", "skills", "ak", "update-t3", "auto-deplo
 export const runtimeCommitOf = (executable: string): string | null =>
   /\/fork-runtime\/([0-9a-f]{12})\/[^/]+$/.exec(executable)?.[1] ?? null;
 
-/** Whether `/proc/self/cgroup` puts this process inside the systemd unit `service`. */
-export const runsInSystemdUnit = (cgroup: string, service: string): boolean =>
-  service.length > 0 &&
-  cgroup.split("\n").some((line) => line.split("/").includes(`${service}.service`));
-
 /** Why an agent cannot be started here to resolve upstream conflicts, or null when it can. */
 const claudeUnavailableReason = (provider: ServerProvider | undefined): string | null => {
   if (provider === undefined) return "Claude is not set up on this server.";
@@ -251,7 +243,6 @@ const failed = (detail: string) => (cause: unknown) =>
 const make = Effect.gen(function* () {
   const checkoutOption = yield* sourceCheckoutConfig;
   const updateCommandOption = yield* sourceUpdateCommandConfig;
-  const serviceName = yield* sourceUpdateServiceConfig;
   const config = yield* ServerConfig.ServerConfig;
   const runner = yield* ProcessRunner.ProcessRunner;
   const fs = yield* FileSystem.FileSystem;
@@ -284,21 +275,12 @@ const make = Effect.gen(function* () {
     Option.match(updateCommandOption, { onNone: () => [], onSome: tokenizeCliArgs });
   const logPath = path.join(config.logsDir, "source-update.log");
   const autoDeployScript = path.join(checkout, ...AUTO_DEPLOY_SCRIPT);
-  // A dev stack opts in without running inside the unit; it must never restart that unit.
-  const restartService = yield* fs.readFileString("/proc/self/cgroup").pipe(
-    Effect.map((cgroup) => (runsInSystemdUnit(cgroup, serviceName) ? serviceName : "")),
-    Effect.orElseSucceed(() => ""),
-  );
-  const probeHost =
-    config.host === undefined || ["", "0.0.0.0", "::", "[::]"].includes(config.host)
-      ? "127.0.0.1"
-      : config.host;
 
   const git = (args: ReadonlyArray<string>, timeout: Duration.Input = "30 seconds") =>
     runner.run({ command: "git", args: ["-C", checkout, ...args], env: GIT_ENV, timeout });
 
-  // A runtime archive runs from fork-runtime/<commit12>; a source build runs what HEAD was when
-  // Update built it right before restarting the server.
+  // A runtime archive runs from fork-runtime/<commit12>; a server run from the checkout (a dev stack)
+  // runs HEAD.
   const runtimeCommit = yield* fs.realPath(process.execPath).pipe(
     Effect.map(runtimeCommitOf),
     Effect.orElseSucceed(() => null),
@@ -426,7 +408,6 @@ const make = Effect.gen(function* () {
       lastRunMachines: run.lastRunMachines,
       updateUnavailableReason: updateUnavailable,
       pullUpstreamUnavailableReason: claudeUnavailableReason(claude),
-      checkout,
     };
   }).pipe(Effect.withSpan("SourceUpdateService.status"));
 
@@ -494,7 +475,6 @@ const make = Effect.gen(function* () {
   const startScript = Effect.fn("SourceUpdateService.startScript")(function* (run: {
     readonly command: ReadonlyArray<string>;
     readonly env: ReadonlyArray<string>;
-    readonly maxRuntime: Duration.Duration;
     readonly label: string;
   }) {
     yield* fs
@@ -513,13 +493,10 @@ const make = Effect.gen(function* () {
           "--quiet",
           `--working-directory=${checkout}`,
           `--setenv=${SOURCE_CHECKOUT_ENV}=${checkout}`,
-          `--setenv=${SOURCE_UPDATE_SERVICE_ENV}=${restartService}`,
           `--setenv=T3CODE_SOURCE_UPDATE_RUN_ID=${runId}`,
-          `--setenv=T3CODE_SOURCE_UPDATE_HOST=${probeHost}`,
-          `--setenv=T3CODE_SOURCE_UPDATE_PORT=${String(config.port)}`,
           ...run.env.map((assignment) => `--setenv=${assignment}`),
           "-p",
-          `RuntimeMaxSec=${String(Duration.toSeconds(run.maxRuntime))}`,
+          `RuntimeMaxSec=${String(Duration.toSeconds(SOURCE_UPDATE_MAX_RUNTIME))}`,
           // stderr inherits this descriptor; a second one on the file would overwrite it.
           "-p",
           `StandardOutput=truncate:${logPath}`,
@@ -563,7 +540,6 @@ const make = Effect.gen(function* () {
         runId: yield* startScript({
           command: [updateProgram, ...updateArgs],
           env: [],
-          maxRuntime: SOURCE_UPDATE_MAX_RUNTIME,
           label: "the update",
         }),
       };
@@ -697,7 +673,6 @@ const make = Effect.gen(function* () {
     const started = yield* startScript({
       command: [autoDeployScript],
       env: [`T3CODE_SOURCE_UPDATE_TARGET=${commit}`],
-      maxRuntime: AUTO_UPDATE_MAX_RUNTIME,
       label: path.basename(autoDeployScript),
     }).pipe(Effect.result);
     if (Result.isSuccess(started)) {
