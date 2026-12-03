@@ -109,7 +109,6 @@ remote_arm64() {
     "T3_BUILD_MEMORY=${T3_ARM64_BUILD_MEMORY:-3g} bash $dir/build-runtime.sh --container $version linux-arm64"
   scp -q "${ssh_opts[@]}" "$arm64_host:$dir/out/t3-$version-linux-arm64.tar.gz" "$out/.t3-$version-linux-arm64.tar.gz"
   mv "$out/.t3-$version-linux-arm64.tar.gz" "$out/t3-$version-linux-arm64.tar.gz"
-  ssh "${ssh_opts[@]}" "$arm64_host" "rm -rf $dir"
 }
 
 case "${1:-}" in
@@ -132,7 +131,8 @@ sha="$(git -C "$repo" rev-parse --verify --quiet "$rev^{commit}")" || fail "$rev
 version="${sha:0:12}"
 mkdir -p "$out" "$cache"
 out="$(readlink -f "$out")"
-exec 9>"$out/.lock"
+# One build at a time per host: runs with different --out dirs share the work dirs here and on engage.
+exec 9>"$cache/.lock"
 flock 9
 
 file() { case "$1" in win32-x64) echo "t3-$version-$1.zip" ;; *) echo "t3-$version-$1.tar.gz" ;; esac; }
@@ -147,10 +147,11 @@ fi
 
 work="$cache/$version"
 arm64_pid=""
+arm64_started=false
 cleanup() {
-  if [[ -n "$arm64_pid" ]]; then
-    kill "$arm64_pid" 2>/dev/null || true
-    ssh "${ssh_opts[@]}" "$arm64_host" "docker rm -f t3-runtime-build-$version-\$(hostname -s)" >/dev/null 2>&1 || true
+  [[ -z "$arm64_pid" ]] || kill "$arm64_pid" 2>/dev/null || true
+  if $arm64_started; then
+    ssh "${ssh_opts[@]}" "$arm64_host" "docker rm -f t3-runtime-build-$version-\$(hostname -s); rm -rf .cache/t3-runtime-build/$version" >/dev/null 2>&1 || true
   fi
   docker rm -f "t3-runtime-build-$version-$(hostname -s)" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -173,6 +174,7 @@ done
 container "$version" bundle >&2 || fail "the JS bundle of $version did not build (log above)"
 
 if $arm64; then
+  arm64_started=true
   remote_arm64 "$sha" "$version" "$work/src" "$out" >"$work/arm64.log" 2>&1 &
   arm64_pid=$!
 fi
