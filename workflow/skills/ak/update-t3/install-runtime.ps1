@@ -1,10 +1,10 @@
-# Installs the fork-runtime archive on a Windows machine and restarts the "T3 Code" task on it:
-#   scp install-runtime.ps1 <host>:install-runtime.ps1
-#   ssh <host> 'powershell -NoProfile -ExecutionPolicy Bypass -File install-runtime.ps1 [-Version <commit12>]'
+# Installs a t3 runtime archive on a Windows machine and restarts the "T3 Code" task on it:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File install-runtime.ps1 -Archive <dir>\t3-<commit12>-win32-x64.zip
+# deploy-runtime.sh copies the archive here and runs this. It unpacks at idle priority.
 # ~\.t3\service.cmd runs ~\.t3\fork-runtime\current\t3.exe; current is a junction this script moves.
 # On a failed /health it goes back to the previous runtime; on success it deletes every other runtime.
 # The last line is "[runtime] succeeded|failed: ...".
-param([string]$Version = '', [string]$Rate = '4M')
+param([Parameter(Mandatory)][string]$Archive)
 $ErrorActionPreference = 'Stop'
 function Done($ok, $msg) { Write-Output "[runtime] $(if ($ok) {'succeeded'} else {'failed'}): $msg"; exit ([int](-not $ok)) }
 $root = "$env:USERPROFILE\.t3\fork-runtime"
@@ -37,22 +37,24 @@ function Set-Current($target) {
 }
 
 try {
-  $release = Invoke-RestMethod -UseBasicParsing https://api.github.com/repos/christinoleo/t3code/releases/tags/fork-runtime
-  $pattern = if ($Version) { "^t3-$Version-$key\.zip$" } else { "^t3-[0-9a-f]+-$key\.zip$" }
-  $asset = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
-  if (-not $asset) { Done $false "fork-runtime has no $key archive$(if ($Version) {" for $Version"}) (is the Fork runtime workflow still running?)" }
-  $name = $asset.name -replace '\.zip$', ''
-  $ver = $name -replace '^t3-', '' -replace "-$key$", ''
+  # tar.exe inherits this, and the "T3 Code" task does not.
+  (Get-Process -Id $PID).PriorityClass = 'Idle'
+  if (-not (Test-Path -PathType Leaf $Archive)) { Done $false "no archive at '$Archive'" }
+  $name = (Split-Path $Archive -Leaf) -replace '\.zip$', ''
+  if ($name -notmatch "^t3-([0-9a-f]+)-$key$") { Done $false "$(Split-Path $Archive -Leaf) is not a $key archive" }
+  $ver = $Matches[1]
   $dest = "$root\$ver"
+  # Without this the restart below would bring back whatever the task runs and still pass /health.
+  if ((Get-Content "$env:USERPROFILE\.t3\service.cmd" -Raw) -notmatch '\\\.t3\\fork-runtime\\current\\t3\.exe') {
+    Done $false "~\.t3\service.cmd does not run ~\.t3\fork-runtime\current\t3.exe; move it off the source build first (update-t3 skill)"
+  }
 
   New-Item -ItemType Directory -Force $root | Out-Null
   if (-not (Test-Path "$dest\t3.exe")) {
-    $tmp = "$root\.download-$PID"
+    $tmp = "$root\.unpack-$PID"
     New-Item -ItemType Directory -Force $tmp | Out-Null
-    curl.exe -fsSL --retry 3 --limit-rate $Rate -o "$tmp\archive.zip" $asset.browser_download_url
-    if ($LASTEXITCODE) { Done $false "download of $($asset.name) failed" }
-    & "$env:SystemRoot\System32\tar.exe" -xf "$tmp\archive.zip" -C $tmp
-    if ($LASTEXITCODE) { Done $false "unpacking $($asset.name) failed" }
+    & "$env:SystemRoot\System32\tar.exe" -xf $Archive -C $tmp
+    if ($LASTEXITCODE) { Done $false "unpacking $(Split-Path $Archive -Leaf) failed" }
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
     Move-Item "$tmp\$name" $dest
     Remove-Item -Recurse -Force $tmp

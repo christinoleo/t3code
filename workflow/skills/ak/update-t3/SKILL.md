@@ -1,15 +1,16 @@
 ---
 name: update-t3
-description: Update, deploy, restart, pair or run Leo's T3 Code fork. Its full run updates the provider CLIs, merges upstream into the fork, and installs the archive CI built for that commit on every machine; it also covers adding a machine, pairing a browser, and the isolated dev stack over Tailscale. Use when Leo asks to update, deploy, rebuild, restart, or run T3 Code / t3code, to put it on a machine, to pair a browser with it, or to start its dev server.
+description: Update, deploy, restart, pair or run Leo's T3 Code fork. Its full run updates the provider CLIs, merges upstream into the fork, builds that commit's archives on omarchy and installs them on every machine; it also covers adding a machine, pairing a browser, and the isolated dev stack over Tailscale. Use when Leo asks to update, deploy, rebuild, restart, or run T3 Code / t3code, to put it on a machine, to pair a browser with it, or to start its dev server.
 ---
 
 # T3 Code from the fork
 
 Leo runs his fork (`christinoleo/t3code`) instead of the installed release. Reply to him in Portuguese.
 
-Machines never build T3 Code. Every push to the fork's main runs the **Fork runtime** workflow (`.github/workflows/fork-runtime.yml`). It builds a self-contained archive per machine type (`linux-x64`, `linux-arm64`, `win32-x64`) and puts them on the rolling `fork-runtime` release as `t3-<commit12>-<key>.tar.gz|zip`, deleting the previous commit's. A machine downloads its archive, unpacks it under `~/.t3/fork-runtime/<commit12>`, points `current` at it, and deletes the others. The archive carries its own Node and native modules.
+Machines never build T3 Code; omarchy builds a self-contained archive per machine type (`linux-x64`, `linux-arm64`, `win32-x64`) and pushes each to its machine over ssh. The archive carries its own Node and native modules. Both scripts run on omarchy:
 
-The same archives build without GitHub on omarchy: `workflow/skills/ak/update-t3/build-runtime.sh [<commit>] [--out <dir>]` (default `origin/main` into `~/.t3/runtime-archives`). It builds `linux-x64` and `win32-x64` there and has engage build `linux-arm64` over ssh, each in a Docker Ubuntu builder at idle priority, and reuses archives a commit already has. Its last line is `[build] succeeded|reused|failed: ...`.
+- `build-runtime.sh [<commit>] [--out <dir>]` (default `origin/main` into `~/.t3/runtime-archives`) builds `linux-x64` and `win32-x64` there and has engage build `linux-arm64` over ssh, each in a Docker Ubuntu builder at idle priority, and reuses archives a commit already has. Its last line is `[build] succeeded|reused|failed: ...`.
+- `deploy-runtime.sh [<commit>] [--archives <dir>]` copies each machine's archive with scp and runs `install-runtime.sh` (`.ps1` on Windows) there, omarchy last. The installer unpacks it under `~/.t3/fork-runtime/<commit12>` at idle priority, points `current` at it, restarts the service, goes back to the previous runtime on a failed `/health`, and deletes the others. The deploy prints `[deploy] <host>: succeeded|failed|unreachable: ...` per machine and exits non-zero when a reachable machine failed. A machine that is off falls behind until the next deploy. Started from inside `t3code.service` (by the server), it moves itself to a transient unit, so omarchy's own restart does not stop it.
 
 The machines are every machine on Leo's tailnet that runs T3 Code. Find them on each run instead of keeping a list:
 
@@ -21,7 +22,7 @@ A peer counts when `ssh -o BatchMode=yes -o ConnectTimeout=5 <host>` works (`~/.
 
 ## Setup
 
-- **Linux service:** the systemd user unit `t3code.service` runs `~/.t3/fork-runtime/current/t3 serve --base-dir ~/.t3 --no-browser` with `EnvironmentFile=~/.t3/service.env` (`T3CODE_HOST=127.0.0.1`, `T3CODE_PORT=3773`). Linger is on.
+- **Linux service:** the systemd user unit `t3code.service` runs `~/.t3/fork-runtime/current/t3 serve --base-dir ~/.t3 --no-browser` with `EnvironmentFile=~/.t3/service.env` (`T3CODE_HOST=127.0.0.1`, `T3CODE_PORT=3773`). Linger is on. On omarchy and distilo the `ExecStart` sits in the drop-in `t3code.service.d/source.conf`, which also keeps `T3CODE_SOURCE_CHECKOUT` set.
 - **Windows service:** the Scheduled Task "T3 Code" starts `~\.t3\service.cmd`, which runs `%USERPROFILE%\.t3\fork-runtime\current\t3.exe serve --base-dir %USERPROFILE%\.t3 --no-browser` on `127.0.0.1:3773` in a restart loop. `current` is a junction.
 - **Real data:** `~/.t3/userdata`. Do not print `~/.t3/userdata/logs/*` wholesale: they contain pairing QR codes and tokens.
 - **Tailnet:** `tailscale serve` maps the machine's tailnet name to `127.0.0.1:3773` (`tailscale serve status`).
@@ -44,11 +45,11 @@ git pull --ff-only origin main
 git fetch upstream && git merge upstream/main
 ```
 
-Resolve conflicts so both sides' intent survives, run `vp run check:changed` if anything conflicted, and push over SSH. If upstream brought nothing and origin has no new commits since the archive on the release, skip to step 2 and reinstall nothing in step 3.
+Resolve conflicts so both sides' intent survives, run `vp run check:changed` if anything conflicted, and push over SSH. If upstream brought nothing and every machine already runs `origin/main`, skip to step 2 and install nothing in step 3.
 
-### 2. Update the provider CLIs while CI builds
+### 2. Build, and update the provider CLIs meanwhile
 
-The push starts Fork runtime (about 20 minutes). Meanwhile run [update-providers.sh](update-providers.sh) on every Linux machine at the same time:
+Start `build-runtime.sh` on omarchy in the background (about 20 minutes). Meanwhile run [update-providers.sh](update-providers.sh) on every Linux machine at the same time:
 
 ```sh
 ssh <linux-host> 'bash -l -s' < update-providers.sh
@@ -56,36 +57,17 @@ ssh <linux-host> 'bash -l -s' < update-providers.sh
 
 It picks the right updater per tool (`mise upgrade`, `claude update`, `grok update`, `opencode upgrade`). On Windows run `claude update` and `mise upgrade`. Report `FAILED:` lines, but carry on.
 
-Then wait for the run on the pushed commit and confirm its archives are on the release:
+A failed build means no machine gets that commit: show Leo the tail of its log and stop.
+
+### 3. Install on every machine
+
+On omarchy, run `deploy-runtime.sh <commit>`. A machine reported `failed` after a failed `/health` is back on its previous runtime and keeps working; show Leo the reason. Then refresh the skills where a checkout exists:
 
 ```sh
-gh run list -R christinoleo/t3code -w fork-runtime.yml --commit <sha> --json databaseId -q '.[0].databaseId'
-gh run watch <id> -R christinoleo/t3code --exit-status
+ssh <host> 'cd ~/Projects/T3/t3code && git pull -q --ff-only origin main && . ~/.config/vite-plus/env && node scripts/workflow-link.ts'
 ```
 
-A failed run means no machine gets that commit: show Leo the failing job's log (`gh run view <id> --log-failed | tail -50`) and stop.
-
-### 3. Install the archive on every machine, this machine last
-
-Linux, one machine at a time:
-
-```sh
-ssh <host> 'bash -s -- <commit12>' < install-runtime.sh
-ssh <host> 'cd ~/Projects/T3/t3code && git pull -q --ff-only origin main && . ~/.config/vite-plus/env && node scripts/workflow-link.ts'   # only where the checkout exists
-```
-
-Windows:
-
-```sh
-scp install-runtime.ps1 <host>:install-runtime.ps1
-ssh <host> 'powershell -NoProfile -ExecutionPolicy Bypass -File install-runtime.ps1 -Version <commit12>'
-```
-
-The last line says `[runtime] succeeded` or `failed`. On a failed `/health` the script puts the previous runtime back, so the machine keeps working; show Leo the reason and carry on with the others.
-
-The download is rate-limited (`T3_RUNTIME_RATE`, default `2M`; `-Rate` on Windows) and unpacks at idle priority, so a host serving production (engage) is not starved. Keep it that way.
-
-This machine goes last: its restart can cut off the current turn, so send Leo the report first (step 4) with this machine marked pending, then run the installer here.
+The copy is rate-limited (`T3_DEPLOY_SCP_LIMIT`, Kbit/s, default 2 MB/s) and unpacks at idle priority, so a host serving production (engage) is not starved. Keep it that way.
 
 ### 4. Report
 
@@ -112,9 +94,9 @@ RestartSec=3
 WantedBy=default.target
 ```
 
-Put every directory holding a provider CLI in `PATH`. On a host that also serves production, add `Nice=10`, `IOSchedulingClass=best-effort`, `IOSchedulingPriority=7` and a `MemoryHigh=`. Then `systemctl --user daemon-reload && systemctl --user enable t3code`, `loginctl enable-linger`, run `install-runtime.sh`, and `sudo tailscale serve --bg --https=443 http://127.0.0.1:3773` (or another `--https` port if 443 is taken on the tailnet).
+Put every directory holding a provider CLI in `PATH`. On a host that also serves production, add `Nice=10`, `IOSchedulingClass=best-effort`, `IOSchedulingPriority=7` and a `MemoryHigh=`. Then `systemctl --user daemon-reload && systemctl --user enable t3code`, `loginctl enable-linger`, `mkdir -p ~/.t3/fork-runtime` (so the deploy counts the machine), run `deploy-runtime.sh` on omarchy, and `sudo tailscale serve --bg --https=443 http://127.0.0.1:3773` (or another `--https` port if 443 is taken on the tailnet).
 
-Windows: in `~\.t3\service.cmd`, replace the `node ...\bin.mjs` command with `"%USERPROFILE%\.t3\fork-runtime\current\t3.exe"` and the same arguments, then run `install-runtime.ps1`.
+Windows: in `~\.t3\service.cmd`, replace the `node ...\bin.mjs` command with `"%USERPROFILE%\.t3\fork-runtime\current\t3.exe"` and the same arguments, then run `deploy-runtime.sh` on omarchy.
 
 ## Pair a new browser with the service
 
@@ -142,4 +124,4 @@ vp run dev --share --home-dir /home/christinoleo/Projects/T3/t3code/.t3
 
 - Confirm the `[dev-runner]` line shows `baseDir=/home/christinoleo/Projects/T3/t3code/.t3`. If it shows `~/.t3`, stop the dev stack immediately.
 - Wait for the `pairingUrl:` line and give that URL to Leo. The dev web port is 5733 and the server is on 13773, shared at port 5733 of this machine's tailnet name.
-- Changes reach the service only through main: push, let Fork runtime build, and install the archive.
+- Changes reach the service only through main: push, then `build-runtime.sh` and `deploy-runtime.sh` on omarchy.
