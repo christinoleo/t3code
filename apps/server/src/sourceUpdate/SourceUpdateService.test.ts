@@ -448,8 +448,13 @@ describe("SourceUpdateService", () => {
         yield* service.autoUpdate;
         const starts = scriptStarts(calls);
         assert.equal(starts.length, 1);
-        assert.include(starts[0], "--setenv=T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1");
-        assert.include(starts[0], "--setenv=T3CODE_SOURCE_UPDATE_TARGET=def5678");
+        assert.includeMembers(
+          [...(starts[0] ?? [])],
+          [
+            "--setenv=T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1",
+            "--setenv=T3CODE_SOURCE_UPDATE_TARGET=def5678",
+          ],
+        );
         assert.isFalse(calls.some((call) => call.includes("merge-tree")));
         assert.equal(launches.length, 0);
       }).pipe(Effect.provide(layer));

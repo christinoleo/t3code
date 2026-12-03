@@ -55,7 +55,6 @@ const SOURCE_UPDATE_MAX_RUNTIME = Duration.minutes(30);
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const FAILURE_LOG_TAIL_LINES = 60;
 
-/** The commit an automatic update last tried, so it never tries or reports one twice. */
 const AutoUpdateAttempt = Schema.Struct({
   commit: Schema.String,
   runId: Schema.String,
@@ -63,6 +62,8 @@ const AutoUpdateAttempt = Schema.Struct({
 });
 type AutoUpdateAttempt = typeof AutoUpdateAttempt.Type;
 const AutoUpdateAttemptJson = Schema.fromJsonString(AutoUpdateAttempt);
+const decodeAttempt = Schema.decodeEffect(AutoUpdateAttemptJson);
+const encodeAttempt = Schema.encodeEffect(AutoUpdateAttemptJson);
 
 // No tty: a credential prompt would hang until the timeout, so git must fail instead.
 const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", LANGUAGE: "C" };
@@ -108,7 +109,7 @@ export const parseSourceUpdateLog = (
   return { lastRunId, lastResult };
 };
 
-export const autoUpdateFailureTask = (input: {
+const autoUpdateFailureTask = (input: {
   readonly checkout: string;
   readonly commit: string;
   readonly failure: string;
@@ -136,7 +137,7 @@ ${input.tail}
 \`\`\`
 `;
 
-export const autoUpdateFailureMessage = (input: {
+const autoUpdateFailureMessage = (input: {
   readonly commit: string;
   readonly failure: string;
   readonly task: string;
@@ -280,8 +281,6 @@ const make = Effect.gen(function* () {
     }
     if (fetched) yield* Ref.set(fetchedAt, DateTime.formatIso(yield* DateTime.now));
   });
-  // The remotes are fetched at most once per interval, by whichever asks first: a client polling
-  // status, in the background, or the automatic update, which waits for it.
   const claimFetch = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     return yield* Ref.modify(fetchState, (state) =>
@@ -430,7 +429,6 @@ const make = Effect.gen(function* () {
     return output.code === 1;
   });
 
-  /** Starts `scripts/self-update.sh` with these extra `--setenv` assignments; returns its run id. */
   const startScript = Effect.fn("SourceUpdateService.startScript")(function* (
     extraEnv: ReadonlyArray<string>,
   ) {
@@ -517,15 +515,12 @@ const make = Effect.gen(function* () {
 
   const attemptPath = path.join(config.logsDir, "source-update-auto.json");
   const readAttempt = fs.readFileString(attemptPath).pipe(
-    Effect.flatMap(Schema.decodeEffect(AutoUpdateAttemptJson)),
+    Effect.flatMap(decodeAttempt),
     Effect.orElseSucceed((): AutoUpdateAttempt | null => null),
   );
   const writeAttempt = (attempt: AutoUpdateAttempt) =>
-    Schema.encodeEffect(AutoUpdateAttemptJson)(attempt).pipe(
-      Effect.flatMap((json) => fs.writeFileString(attemptPath, json)),
-    );
+    encodeAttempt(attempt).pipe(Effect.flatMap((json) => fs.writeFileString(attemptPath, json)));
 
-  // The factory builds the task; the chat is how T3 notifies the user, on every client.
   const reportAutoUpdateFailure = Effect.fn("SourceUpdateService.reportAutoUpdateFailure")(
     function* (commit: string, result: ServerSourceUpdateResult) {
       const log = yield* fs.readFileString(logPath).pipe(Effect.orElseSucceed(() => ""));
@@ -577,6 +572,18 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** At most once per attempt: the attempt is marked reported before anything reports it. */
+  const takeUnreportedFailure = Effect.fn("SourceUpdateService.takeUnreportedFailure")(function* (
+    attempt: AutoUpdateAttempt,
+  ) {
+    if (attempt.reported) return null;
+    yield* writeAttempt({ ...attempt, reported: true });
+    const run = yield* lastRun;
+    return run.lastRunId === attempt.runId && run.lastResult?.outcome === "failed"
+      ? run.lastResult
+      : null;
+  });
+
   const autoUpdateLock = yield* Semaphore.make(1);
   const autoUpdate: SourceUpdateService["Service"]["autoUpdate"] = Effect.gen(function* () {
     const settings = yield* serverSettings.getSettings;
@@ -588,13 +595,9 @@ const make = Effect.gen(function* () {
       return;
     }
     const attempt = yield* readAttempt;
-    if (attempt !== null && !attempt.reported) {
-      // Marked first: a report that fails halfway is not worth a second task.
-      yield* writeAttempt({ ...attempt, reported: true });
-      const run = yield* lastRun;
-      if (run.lastRunId === attempt.runId && run.lastResult?.outcome === "failed") {
-        yield* reportAutoUpdateFailure(attempt.commit, run.lastResult);
-      }
+    const failure = attempt === null ? null : yield* takeUnreportedFailure(attempt);
+    if (attempt !== null && failure !== null) {
+      yield* reportAutoUpdateFailure(attempt.commit, failure);
     }
     if (yield* claimFetch) yield* claimedFetch;
     const target = yield* git(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"]);
@@ -604,7 +607,6 @@ const make = Effect.gen(function* () {
       Effect.map(parseCommitCount),
     );
     if (behind === null || behind === 0) return;
-    // Running turns restart too; restart continuation resumes them.
     const runId = yield* startScript([
       "T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1",
       `T3CODE_SOURCE_UPDATE_TARGET=${commit}`,
