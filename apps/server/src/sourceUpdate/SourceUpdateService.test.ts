@@ -112,7 +112,7 @@ const makeService = (
             if (args.includes("rev-parse --verify --quiet origin/main^{commit}")) {
               return Effect.succeed(output("def5678\n"));
             }
-            if (args.includes("HEAD..def5678")) return Effect.succeed(output("3\n"));
+            if (args.includes("built0..def5678")) return Effect.succeed(output("3\n"));
             if (args.includes("log -1")) return Effect.succeed(output("abc1234\0Add a thing\n"));
             if (args.includes("HEAD..origin/main")) return Effect.succeed(output("3\n"));
             if (args.includes("HEAD..upstream/main")) return Effect.succeed(output("", 128));
@@ -214,19 +214,60 @@ describe("SourceUpdateService", () => {
           finishedAt: "2026-01-02T00:00:00.000Z",
           message: "Updated to abc1234 Add a thing",
         },
+        lastRunTarget: null,
+        lastRunMachines: [],
       },
     );
     assert.deepEqual(SourceUpdateService.parseSourceUpdateLog("[source-update] started run-2\n"), {
       lastRunId: "run-2",
       lastResult: null,
+      lastRunTarget: null,
+      lastRunMachines: [],
     });
     // The format before run ids, still in the log of a server that just updated to this one.
     assert.deepEqual(
       SourceUpdateService.parseSourceUpdateLog(
         "[source-update] succeeded 2026-01-02T00:00:00Z Updated to abc1234 Add a thing\n",
       ),
-      { lastRunId: null, lastResult: null },
+      { lastRunId: null, lastResult: null, lastRunTarget: null, lastRunMachines: [] },
     );
+  });
+
+  it("reads the commit and each machine of the last automatic run only", () => {
+    const parsed = SourceUpdateService.parseSourceUpdateLog(
+      [
+        "[source-update] started run-1",
+        "[source-update] target aaa111",
+        "[deploy] omarchy: succeeded: aaa111 (linux-x64)",
+        "[source-update] started run-2",
+        "[source-update] target def5678",
+        "[build] succeeded: t3-def5678",
+        "[deploy] t3-def5678 from /home/leo/.t3/runtime-archives",
+        "[deploy] engage: unreachable: skipped",
+        "[deploy] distilo-1: failed: def5678 did not answer /health in 120s; back on aaa111",
+        "[deploy] omarchy: succeeded: def5678 (linux-x64)",
+        "[deploy] failed: 1 machine(s) did not take t3-def5678",
+        "[source-update] failed run-2 2026-01-02T00:00:00Z def5678 did not install on distilo-1.",
+      ].join("\n"),
+    );
+    assert.equal(parsed.lastRunTarget, "def5678");
+    assert.deepEqual(parsed.lastRunMachines, [
+      { host: "engage", outcome: "unreachable", detail: "skipped" },
+      {
+        host: "distilo-1",
+        outcome: "failed",
+        detail: "def5678 did not answer /health in 120s; back on aaa111",
+      },
+      { host: "omarchy", outcome: "succeeded", detail: "def5678 (linux-x64)" },
+    ]);
+  });
+
+  it.each([
+    ["/home/leo/.t3/fork-runtime/8a51d6ee1283/t3", "8a51d6ee1283"],
+    ["/home/leo/.t3/fork-runtime/current/t3", null],
+    ["/usr/lib/node/8a51d6ee1283/node", null],
+  ])("reads the runtime commit of %s: %s", (executable, commit) => {
+    assert.equal(SourceUpdateService.runtimeCommitOf(executable), commit);
   });
 
   it.each([
@@ -435,7 +476,7 @@ describe("SourceUpdateService", () => {
   });
 
   it.effect(
-    "fast-forwards to a new origin/main once, while turns run, leaving upstream alone",
+    "builds and deploys a new origin/main once, while turns run, leaving upstream alone",
     () => {
       const { layer, calls, launches } = makeService({
         autoSourceUpdate: true,
@@ -450,11 +491,9 @@ describe("SourceUpdateService", () => {
         assert.equal(starts.length, 1);
         assert.includeMembers(
           [...(starts[0] ?? [])],
-          [
-            "--setenv=T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1",
-            "--setenv=T3CODE_SOURCE_UPDATE_TARGET=def5678",
-          ],
+          ["--setenv=T3CODE_SOURCE_UPDATE_TARGET=def5678", "RuntimeMaxSec=7200"],
         );
+        assert.equal(starts[0]?.at(-1), `${CHECKOUT}/workflow/skills/ak/update-t3/auto-deploy.sh`);
         assert.isFalse(calls.some((call) => call.includes("merge-tree")));
         assert.equal(launches.length, 0);
       }).pipe(Effect.provide(layer));
@@ -473,7 +512,7 @@ describe("SourceUpdateService", () => {
       const fs = yield* FileSystem.FileSystem;
       yield* fs.writeFileString(
         `${config.logsDir}/source-update.log`,
-        `[source-update] started ${runId}\nerror TS2322 in server.ts\n[source-update] failed ${runId} 2026-01-02T00:00:00Z Failed while building the server (exit 1).\n`,
+        `[source-update] started ${runId}\nerror TS2322 in server.ts\n[build] failed: the JS bundle of def5678 did not build (log above)\n[source-update] failed ${runId} 2026-01-02T00:00:00Z Building def5678 failed: the JS bundle of def5678 did not build (log above)\n`,
       );
       yield* service.autoUpdate;
       yield* service.autoUpdate;
@@ -482,7 +521,10 @@ describe("SourceUpdateService", () => {
       assert.equal(created.length, 1);
       assert.equal(created[0]?.title, "Automatic update to def5678 failed");
       assert.deepEqual(created[0]?.labels, ["kind/build"]);
-      assert.include(created[0]?.body, "Failed while building the server (exit 1).");
+      assert.include(
+        created[0]?.body,
+        "Building def5678 failed: the JS bundle of def5678 did not build (log above)",
+      );
       assert.include(created[0]?.body, "error TS2322 in server.ts");
       assert.equal(launches.length, 1);
       assert.equal(launches[0]?.title, "Automatic update to def5678 failed");

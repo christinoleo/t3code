@@ -1510,7 +1510,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Update automatically"),
     to: "/settings/access",
     targetId: "connections-environment",
-    searchTerms: [msg("source checkout origin main rebuild restart self update")],
+    searchTerms: [msg("origin main build deploy machines runtime restart self update automatic")],
   },
   {
     id: "preview-tunnel",

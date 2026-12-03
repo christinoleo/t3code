@@ -93,7 +93,7 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     autoSourceUpdate: Schema.optionalKey(
       Schema.Boolean.annotate({
         description:
-          "Update automatically: a server run from a source checkout rebuilds and restarts on each new origin/main commit.",
+          "Update automatically: a server run from a source checkout builds each new origin/main commit and installs it on every machine.",
       }),
     ),
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),

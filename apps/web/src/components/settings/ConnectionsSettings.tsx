@@ -1400,7 +1400,7 @@ function ConnectionsSettingsContent({
               <SettingsRow
                 title={searchableSetting("auto-source-update").title}
                 description={gt(
-                  "Rebuild and restart within a few minutes of each new commit on origin/main, even while agents work; their turns continue after the restart. Merging upstream stays a button press. A failed update keeps the previous build and files a task.",
+                  "Build each new commit on origin/main within a few minutes and install it on every machine, even while agents work; their turns continue after the restart. Merging upstream stays a button press. A machine that fails keeps its previous runtime, and the failure opens a chat and a task.",
                 )}
                 control={
                   <Switch

@@ -1467,7 +1467,7 @@ export const ServerSettings = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
-  /** A source-run server fast-forwards to `origin/main`, rebuilds and restarts when it moves. */
+  /** A source-run server builds each new `origin/main` commit and installs it on every machine. */
   autoSourceUpdate: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Holds an OS sleep inhibitor while any run is active; closing a laptop lid still sleeps it. */
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),

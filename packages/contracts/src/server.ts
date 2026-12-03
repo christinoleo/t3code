@@ -477,6 +477,14 @@ export const ServerSourceUpdateResult = Schema.Struct({
 });
 export type ServerSourceUpdateResult = typeof ServerSourceUpdateResult.Type;
 
+/** How one machine took the commit an automatic update deployed. */
+export const ServerSourceUpdateMachineResult = Schema.Struct({
+  host: Schema.String,
+  outcome: Schema.Literals(["succeeded", "failed", "unreachable"]),
+  detail: Schema.String,
+});
+export type ServerSourceUpdateMachineResult = typeof ServerSourceUpdateMachineResult.Type;
+
 /** A server run from a git checkout (`T3CODE_SOURCE_CHECKOUT`) and how far its remotes moved. */
 export const ServerSourceUpdateStatus = Schema.Struct({
   head: Schema.Struct({ sha: Schema.String, subject: Schema.String }),
@@ -495,6 +503,14 @@ export const ServerSourceUpdateStatus = Schema.Struct({
   lastRunId: Schema.NullOr(Schema.String),
   /** The outcome of `lastRunId`, once it finished. */
   lastResult: Schema.NullOr(ServerSourceUpdateResult),
+  /** The commit `lastRunId` builds and deploys, when it is an automatic update. */
+  lastRunTarget: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Each machine `lastRunId` deployed to so far. */
+  lastRunMachines: Schema.Array(ServerSourceUpdateMachineResult).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   /** Why Update cannot run on this server; null when it can. */
   updateUnavailableReason: Schema.NullOr(Schema.String),
   /** Why no agent can resolve upstream conflicts on this server; null when one can. */

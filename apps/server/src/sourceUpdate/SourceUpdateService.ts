@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerRunSourceUpdateInput,
   type ServerRunSourceUpdateResult,
+  type ServerSourceUpdateMachineResult,
   type ServerSourceUpdateResult,
   type ServerSourceUpdateStatus,
   defaultInstanceIdForDriver,
@@ -52,6 +53,8 @@ const UPDATE_UNIT = "t3code-source-update";
 const FETCH_INTERVAL = Duration.minutes(5);
 // Bounds a run, restart wait included; clients give up on a run that outlives it.
 const SOURCE_UPDATE_MAX_RUNTIME = Duration.minutes(30);
+// Building three archives (one on engage) and copying them at a capped rate takes far longer.
+const AUTO_UPDATE_MAX_RUNTIME = Duration.minutes(120);
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const FAILURE_LOG_TAIL_LINES = 60;
 
@@ -79,20 +82,48 @@ export const PULL_UPSTREAM_PROMPT = `Merge upstream into this checkout. It is th
 Then stop. Do not build or restart the server; I press Update in the app once this is pushed.`;
 
 const STARTED_LINE = /^\[source-update\] started (\S+)$/;
+const TARGET_LINE = /^\[source-update\] target (\S+)$/;
 const RESULT_LINE = /^\[source-update\] (succeeded|failed) (\S+) (\S+)(?: (.*))?$/;
+const MACHINE_LINE = /^\[deploy\] (\S+): (succeeded|failed|unreachable): (.*)$/;
 
-/** The run `scripts/self-update.sh` last logged, and its outcome once it wrote one. */
+/**
+ * The run the update log last holds: `scripts/self-update.sh` or the update-t3 skill's
+ * `auto-deploy.sh`, with the commit and machines of the latter, and its outcome once it wrote one.
+ */
 export const parseSourceUpdateLog = (
   log: string,
-): { readonly lastRunId: string | null; readonly lastResult: ServerSourceUpdateResult | null } => {
+): {
+  readonly lastRunId: string | null;
+  readonly lastResult: ServerSourceUpdateResult | null;
+  readonly lastRunTarget: string | null;
+  readonly lastRunMachines: ReadonlyArray<ServerSourceUpdateMachineResult>;
+} => {
   let lastRunId: string | null = null;
   let lastResult: ServerSourceUpdateResult | null = null;
+  let lastRunTarget: string | null = null;
+  let lastRunMachines: Array<ServerSourceUpdateMachineResult> = [];
   for (const line of log.split("\n")) {
     const trimmed = line.trim();
     const started = STARTED_LINE.exec(trimmed);
     if (started !== null) {
       lastRunId = started[1]!;
       lastResult = null;
+      lastRunTarget = null;
+      lastRunMachines = [];
+      continue;
+    }
+    const target = TARGET_LINE.exec(trimmed);
+    if (target !== null) {
+      lastRunTarget = target[1]!;
+      continue;
+    }
+    const machine = MACHINE_LINE.exec(trimmed);
+    if (machine !== null) {
+      lastRunMachines.push({
+        host: machine[1]!,
+        outcome: machine[2] as ServerSourceUpdateMachineResult["outcome"],
+        detail: machine[3]!.trim(),
+      });
       continue;
     }
     const match = RESULT_LINE.exec(trimmed);
@@ -106,7 +137,7 @@ export const parseSourceUpdateLog = (
       message: match[4]?.trim() ?? "",
     };
   }
-  return { lastRunId, lastResult };
+  return { lastRunId, lastResult, lastRunTarget, lastRunMachines };
 };
 
 const autoUpdateFailureTask = (input: {
@@ -116,17 +147,17 @@ const autoUpdateFailureTask = (input: {
   readonly tail: string;
 }) => `## Why
 
-The automatic update of the T3 Code server that runs from \`${input.checkout}\` to \`origin/main\` at \`${input.commit}\` failed, so the server still runs its previous build. It will not try that commit again.
+The automatic update to \`origin/main\` at \`${input.commit}\`, started by the T3 Code server whose checkout is \`${input.checkout}\`, failed. Every machine that did not take it stays on its previous runtime. It will not try that commit again.
 
 ${input.failure}
 
 ## What Leo sees when it's done
 
-The next commit on \`origin/main\` builds, and the automatic update brings the server onto it.
+The next commit on \`origin/main\` builds, and the automatic update installs it on every machine.
 
 ## Done means
 
-- \`scripts/self-update.sh\`'s steps (\`vp i\`, then \`vp run --filter t3 build\`) succeed on \`main\`, and the failure below no longer happens.
+- The update-t3 skill's \`auto-deploy.sh\` steps (fast-forward the checkout, \`build-runtime.sh\`, then \`deploy-runtime.sh\`) succeed for a commit on \`main\`, and the failure below no longer happens.
 
 ## Known so far
 
@@ -142,7 +173,13 @@ const autoUpdateFailureMessage = (input: {
   readonly failure: string;
   readonly task: string;
 }) =>
-  `The automatic update of this server to ${input.commit} failed, and it is back on its previous build: ${input.failure} The task ${input.task} is filed for the factory to fix. Tell me in two or three sentences what failed and which task tracks it, then stop: do not fix it here.`;
+  `The automatic update to ${input.commit} failed, and the machines that did not take it are on their previous runtime: ${input.failure} The task ${input.task} is filed for the factory to fix. Tell me in two or three sentences what failed and which task tracks it, then stop: do not fix it here.`;
+
+const AUTO_DEPLOY_SCRIPT = ["workflow", "skills", "ak", "update-t3", "auto-deploy.sh"];
+
+/** The commit of the runtime archive `executable` belongs to (`~/.t3/fork-runtime/<commit12>/t3`), or null. */
+export const runtimeCommitOf = (executable: string): string | null =>
+  /\/fork-runtime\/([0-9a-f]{12})\/[^/]+$/.exec(executable)?.[1] ?? null;
 
 /** Whether `/proc/self/cgroup` puts this process inside the systemd unit `service`. */
 export const runsInSystemdUnit = (cgroup: string, service: string): boolean =>
@@ -184,8 +221,9 @@ export class SourceUpdateService extends Context.Service<
     ) => Effect.Effect<ServerRunSourceUpdateResult, ServerSourceUpdateError>;
     readonly cancel: Effect.Effect<void, ServerSourceUpdateError>;
     /**
-     * With `autoSourceUpdate` on: reports a failed automatic run once, then fast-forwards to a new
-     * `origin/main` commit it has not tried. The server runs it every few minutes.
+     * With `autoSourceUpdate` on: reports a failed automatic run once, then builds and deploys
+     * a new `origin/main` commit it has not tried, with the update-t3 skill's `auto-deploy.sh`.
+     * The server runs it every few minutes.
      */
     readonly autoUpdate: Effect.Effect<void>;
   }
@@ -234,6 +272,7 @@ const make = Effect.gen(function* () {
   const [updateProgram = path.join(checkout, "scripts", "self-update.sh"), ...updateArgs] =
     Option.match(updateCommandOption, { onNone: () => [], onSome: tokenizeCliArgs });
   const logPath = path.join(config.logsDir, "source-update.log");
+  const autoDeployScript = path.join(checkout, ...AUTO_DEPLOY_SCRIPT);
   // A dev stack opts in without running inside the unit; it must never restart that unit.
   const restartService = yield* fs.readFileString("/proc/self/cgroup").pipe(
     Effect.map((cgroup) => (runsInSystemdUnit(cgroup, serviceName) ? serviceName : "")),
@@ -247,11 +286,18 @@ const make = Effect.gen(function* () {
   const git = (args: ReadonlyArray<string>, timeout: Duration.Input = "30 seconds") =>
     runner.run({ command: "git", args: ["-C", checkout, ...args], env: GIT_ENV, timeout });
 
-  // Update builds HEAD right before it restarts the server, so HEAD at startup is what runs.
-  const builtHead = yield* git(["rev-parse", "HEAD"]).pipe(
-    Effect.map((output) => (output.code === 0 ? output.stdout.trim() : null)),
+  // A runtime archive runs from fork-runtime/<commit12>; a source build runs what HEAD was when
+  // Update built it right before restarting the server.
+  const runtimeCommit = yield* fs.realPath(process.execPath).pipe(
+    Effect.map(runtimeCommitOf),
     Effect.orElseSucceed(() => null),
   );
+  const builtHead =
+    runtimeCommit ??
+    (yield* git(["rev-parse", "HEAD"]).pipe(
+      Effect.map((output) => (output.code === 0 ? output.stdout.trim() : null)),
+      Effect.orElseSucceed(() => null),
+    ));
 
   const systemdUnavailableReason = yield* Effect.cached(
     Effect.gen(function* () {
@@ -306,10 +352,12 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const lastRun = fs.readFileString(logPath).pipe(
-    Effect.map(parseSourceUpdateLog),
-    Effect.orElseSucceed(() => ({ lastRunId: null, lastResult: null })),
-  );
+  const lastRun = fs
+    .readFileString(logPath)
+    .pipe(
+      Effect.map(parseSourceUpdateLog),
+      Effect.orElseSucceed(() => parseSourceUpdateLog("")),
+    );
 
   const claudeProvider = providers.getProviders.pipe(
     Effect.map((list) =>
@@ -362,6 +410,8 @@ const make = Effect.gen(function* () {
       updateRunning: running,
       lastRunId: run.lastRunId,
       lastResult: run.lastResult,
+      lastRunTarget: run.lastRunTarget,
+      lastRunMachines: run.lastRunMachines,
       updateUnavailableReason: updateUnavailable,
       pullUpstreamUnavailableReason: claudeUnavailableReason(claude),
       checkout,
@@ -429,9 +479,11 @@ const make = Effect.gen(function* () {
     return output.code === 1;
   });
 
-  const startScript = Effect.fn("SourceUpdateService.startScript")(function* (
-    extraEnv: ReadonlyArray<string>,
-  ) {
+  const startScript = Effect.fn("SourceUpdateService.startScript")(function* (run: {
+    readonly command: ReadonlyArray<string>;
+    readonly env: ReadonlyArray<string>;
+    readonly maxRuntime: Duration.Duration;
+  }) {
     yield* fs
       .makeDirectory(config.logsDir, { recursive: true })
       .pipe(Effect.mapError(failed(`Could not create ${config.logsDir}.`)));
@@ -452,14 +504,13 @@ const make = Effect.gen(function* () {
           `--setenv=T3CODE_SOURCE_UPDATE_RUN_ID=${runId}`,
           `--setenv=T3CODE_SOURCE_UPDATE_HOST=${probeHost}`,
           `--setenv=T3CODE_SOURCE_UPDATE_PORT=${String(config.port)}`,
-          ...extraEnv.map((assignment) => `--setenv=${assignment}`),
+          ...run.env.map((assignment) => `--setenv=${assignment}`),
           "-p",
-          `RuntimeMaxSec=${String(Duration.toSeconds(SOURCE_UPDATE_MAX_RUNTIME))}`,
+          `RuntimeMaxSec=${String(Duration.toSeconds(run.maxRuntime))}`,
           // stderr inherits this descriptor; a second one on the file would overwrite it.
           "-p",
           `StandardOutput=truncate:${logPath}`,
-          updateProgram,
-          ...updateArgs,
+          ...run.command,
         ],
       })
       .pipe(Effect.mapError(failed("Could not start the update.")));
@@ -495,7 +546,13 @@ const make = Effect.gen(function* () {
           detail: "Agents are working on this server. Updating restarts it and stops their turns.",
         });
       }
-      return { runId: yield* startScript([]) };
+      return {
+        runId: yield* startScript({
+          command: [updateProgram, ...updateArgs],
+          env: [],
+          maxRuntime: SOURCE_UPDATE_MAX_RUNTIME,
+        }),
+      };
     },
   );
 
@@ -603,14 +660,15 @@ const make = Effect.gen(function* () {
     const target = yield* git(["rev-parse", "--verify", "--quiet", "origin/main^{commit}"]);
     const commit = target.code === 0 ? target.stdout.trim() : "";
     if (commit === "" || commit === attempt?.commit) return;
-    const behind = yield* git(["rev-list", "--count", `HEAD..${commit}`]).pipe(
+    const behind = yield* git(["rev-list", "--count", `${builtHead ?? "HEAD"}..${commit}`]).pipe(
       Effect.map(parseCommitCount),
     );
     if (behind === null || behind === 0) return;
-    const runId = yield* startScript([
-      "T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1",
-      `T3CODE_SOURCE_UPDATE_TARGET=${commit}`,
-    ]);
+    const runId = yield* startScript({
+      command: [autoDeployScript],
+      env: [`T3CODE_SOURCE_UPDATE_TARGET=${commit}`],
+      maxRuntime: AUTO_UPDATE_MAX_RUNTIME,
+    });
     yield* writeAttempt({ commit, runId, reported: false });
   }).pipe(
     Effect.catchCause((cause) => Effect.logWarning("automatic source update failed", { cause })),

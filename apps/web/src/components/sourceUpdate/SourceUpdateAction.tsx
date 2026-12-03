@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerSourceUpdateStatus } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CircleArrowUpIcon, CircleStopIcon } from "lucide-react";
@@ -53,8 +53,48 @@ export function SourceUpdateStatus({
           ? gt("Could not read the source checkout. Check the server log.")
           : gt("Checking the checkout…"));
   if (text === null) return null;
-  return (
+  const summary = (
     <span className={phase.kind === "failed" ? "text-destructive text-xs" : "text-xs"}>{text}</span>
+  );
+  if (!full || status?.lastRunTarget == null) return summary;
+  return (
+    <span className="flex flex-col gap-0.5">
+      {summary}
+      <AutomaticRunMachines status={status} target={status.lastRunTarget} />
+    </span>
+  );
+}
+
+/** The commit the last automatic update deployed, and how each machine took it. */
+function AutomaticRunMachines({
+  status,
+  target,
+}: {
+  readonly status: ServerSourceUpdateStatus;
+  readonly target: string;
+}) {
+  const gt = useGT();
+  const sha = target.slice(0, 7);
+  return (
+    <span className="text-muted-foreground text-xs">
+      {status.lastRunMachines.length === 0
+        ? gt("Automatic update to {sha}", { sha })
+        : gt("Automatic update to {sha}: {machines}", {
+            sha,
+            machines: status.lastRunMachines
+              .map((machine) =>
+                machine.outcome === "succeeded"
+                  ? gt("{host} updated", { host: machine.host })
+                  : machine.outcome === "unreachable"
+                    ? gt("{host} offline, skipped", { host: machine.host })
+                    : gt("{host} failed ({detail})", {
+                        host: machine.host,
+                        detail: machine.detail,
+                      }),
+              )
+              .join(" · "),
+          })}
+    </span>
   );
 }
 

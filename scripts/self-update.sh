@@ -5,8 +5,6 @@
 #
 # T3CODE_SOURCE_UPDATE_SERVICE names the unit to restart; empty skips the restart
 # (a dev stack). T3CODE_SOURCE_UPDATE_HOST and _PORT are where the restarted server listens.
-# T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY=1 (automatic updates) leaves upstream alone and pushes
-# nothing; T3CODE_SOURCE_UPDATE_TARGET is the origin/main commit to fast-forward to.
 set -euo pipefail
 
 checkout="${T3CODE_SOURCE_CHECKOUT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -14,8 +12,6 @@ service="${T3CODE_SOURCE_UPDATE_SERVICE-t3code}"
 host="${T3CODE_SOURCE_UPDATE_HOST:-127.0.0.1}"
 port="${T3CODE_SOURCE_UPDATE_PORT:-}"
 run_id="${T3CODE_SOURCE_UPDATE_RUN_ID:-manual-$(date +%s)}"
-fast_forward_only="${T3CODE_SOURCE_UPDATE_FAST_FORWARD_ONLY:-}"
-target="${T3CODE_SOURCE_UPDATE_TARGET:-origin/main}"
 dist="$checkout/apps/server/dist"
 dist_backup="$checkout/apps/server/.dist-previous"
 step="starting"
@@ -98,16 +94,16 @@ main() {
   step="fetching"
   local has_upstream=""
   git fetch origin main
-  if [ -z "$fast_forward_only" ] && git remote get-url upstream >/dev/null 2>&1; then
+  if git remote get-url upstream >/dev/null 2>&1; then
     has_upstream=1
     git fetch upstream main
   fi
 
   step="pulling origin/main"
-  if ! git merge-base --is-ancestor HEAD "$target"; then
+  if ! git merge-base --is-ancestor HEAD origin/main; then
     fail "main has commits origin/main lacks, so it cannot fast-forward; push or reset them first."
   fi
-  git merge --ff-only "$target"
+  git merge --ff-only origin/main
 
   # Merge, never rebase: main is published and other machines clone it.
   if [ -n "$has_upstream" ] && ! git merge-base --is-ancestor upstream/main HEAD; then
