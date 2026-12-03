@@ -1,240 +1,193 @@
 #!/usr/bin/env bash
-# Builds the t3 runtime archives for one commit, with no GitHub. Run it on omarchy:
-#   build-runtime.sh setup       # once: installs the toolchain here and on the arm64 host
-#   build-runtime.sh <commit>    # leaves t3-<commit12>-{linux-x64.tar.gz,win32-x64.zip,linux-arm64.tar.gz}
-#                                # in $T3_RUNTIME_OUT (default ~/.cache/t3-runtime/archives)
-# This machine builds linux-x64 and cross-builds win32-x64. Linux ARM64 builds only on an ARM64
-# host, so the commit is pushed over ssh to $T3_RUNTIME_ARM64_HOST (default engage), which builds
-# it there, and its archive is copied back. Both hosts build in their own checkout under
-# ~/.cache/t3-runtime, never the live one, at idle priority. An archive already in the output
-# directory is reused, so a commit builds at most once. The last line is
-# "[runtime-build] succeeded|failed: ...".
+# Builds the three t3 runtime archives of one commit on omarchy, with no GitHub:
+#   build-runtime.sh [<commit>] [--out <dir>]     # commit defaults to origin/main
+# Leaves t3-<commit12>-{linux-x64.tar.gz,win32-x64.zip,linux-arm64.tar.gz} in <dir>
+# (default ~/.t3/runtime-archives). An archive already there is reused, so a commit builds once.
+# linux-x64 and win32-x64 build here; linux-arm64 builds on $T3_ARM64_HOST (default engage),
+# started over ssh and copied back. Both build in an Ubuntu container at idle priority, from
+# `git archive` of the commit, never from a live checkout. The last line is
+# "[build] succeeded|reused|failed: ...", and a failure exits non-zero.
 set -euo pipefail
 
-home="${T3_RUNTIME_HOME:-$HOME/.cache/t3-runtime}"
-out="${T3_RUNTIME_OUT:-$home/archives}"
-source_repo="${T3_RUNTIME_SOURCE:-$HOME/Projects/T3/t3code}"
-arm64_host="${T3_RUNTIME_ARM64_HOST:-engage}"
-# The arm64 host always uses the default home; ssh and scp paths are relative to its $HOME.
-remote_home=.cache/t3-runtime
-ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10)
+self="$(readlink -f "${BASH_SOURCE[0]}")"
+cache="${T3_RUNTIME_BUILD_DIR:-$HOME/.cache/t3-runtime-build}"
+arm64_host="${T3_ARM64_HOST:-engage}"
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30)
 
-step="starting"
-reported=
-say() { echo "[runtime-build] $*"; }
-fail() {
-  reported=1
-  say "failed: $*"
-  exit 1
-}
-trap 'rc=$?; ((rc == 0)) || [[ -n $reported ]] || say "failed: $step (exit $rc)"' EXIT
+fail() { echo "[build] failed: $*"; exit 1; }
+log() { echo "[build] $*" >&2; }
 
-setup_host() {
-  local rust_targets=("$(uname -m)-unknown-linux-gnu")
-  if command -v pacman >/dev/null; then
-    sudo pacman -S --needed --noconfirm git patchelf zip unzip mingw-w64-gcc
-  elif command -v apt-get >/dev/null; then
-    sudo apt-get install -y git patchelf libatomic1 zip unzip
+inside() {
+  local dir="$1" version="$2"; shift 2
+  cd "$dir/src"
+  local filters=(--filter=t3... --filter=@t3tools/scripts...)
+  if [[ "${1:-}" == bundle ]]; then
+    shift
+    vp install "${filters[@]}" --filter=@t3tools/web...
+    vp run --filter t3 build
   else
-    fail "setup knows pacman and apt-get only"
+    vp install "${filters[@]}"
   fi
-  # mingw links the Windows resource monitor.
-  [[ $(uname -m) == x86_64 ]] && rust_targets+=(x86_64-pc-windows-gnu)
-  # A private rustup: distro Rust has no Windows target, and the host's own Rust stays untouched.
-  export CARGO_HOME="$home/rust/cargo" RUSTUP_HOME="$home/rust/rustup"
-  if [[ ! -x $CARGO_HOME/bin/rustup ]]; then
-    curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs |
-      sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
-  fi
-  "$CARGO_HOME/bin/rustup" target add "${rust_targets[@]}"
-  if ! find_vp >/dev/null; then
-    curl -fsSL https://vite.plus | VP_HOME="$home/vite-plus" VP_NODE_MANAGER=no bash
-  fi
-  say "succeeded: $(hostname) is set up"
-}
-
-find_vp() {
-  local dir
-  for dir in "$HOME/.local/share/vite-plus/bin" "$HOME/.vite-plus/bin" "$home/vite-plus/bin"; do
-    [[ -x $dir/vp ]] && echo "$dir" && return 0
+  local key platform arch rust_target exe_target name
+  for key in "$@"; do
+    case "$key" in
+      linux-x64) platform=linux arch=x64 rust_target="" exe_target="" ;;
+      linux-arm64) platform=linux arch=arm64 rust_target="" exe_target="" ;;
+      win32-x64) platform=win arch=x64 rust_target=x86_64-pc-windows-gnu exe_target=win-x64 ;;
+      *) echo "unknown key $key" >&2; return 1 ;;
+    esac
+    name="t3-resource-monitor${rust_target:+.exe}"
+    cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml \
+      ${rust_target:+--target "$rust_target"}
+    # build-cli-archive copies the whole directory into the archive, so each key gets its own.
+    mkdir -p "$dir/work/monitor-$key/$key"
+    cp "native/resource-monitor/target/${rust_target:+$rust_target/}release/$name" "$dir/work/monitor-$key/$key/$name"
+    T3CODE_TELEMETRY_CHANNEL=dev node apps/server/scripts/cli.ts build-exe --verbose \
+      ${exe_target:+--target "$exe_target"}
+    node scripts/build-cli-archive.ts --platform "$platform" --arch "$arch" --version "$version" \
+      --resource-monitor-dir "$dir/work/monitor-$key" --output-dir "$dir/work/out"
   done
-  return 1
 }
 
-# Puts rustup's cargo, Vite+ and the Node the checkout pins (engines.node) on PATH.
-use_tools() {
-  local vp_dir node_version node_path
-  vp_dir="$(find_vp)" || fail "no Vite+ on $(hostname); run build-runtime.sh setup"
-  export CARGO_HOME="$home/rust/cargo" RUSTUP_HOME="$home/rust/rustup"
-  export CARGO_TARGET_DIR="$home/cargo-target" CI=true
-  [[ -x $CARGO_HOME/bin/cargo ]] || fail "no Rust toolchain in $home/rust on $(hostname); run build-runtime.sh setup"
-  export PATH="$CARGO_HOME/bin:$vp_dir:$PATH"
-  node_version="$(sed -n 's/^ *"node": "\([0-9.]*\)".*/\1/p' package.json | head -n 1)"
-  node_path="$(vp env exec --node "$node_version" node -p process.execPath | tail -n 1)"
-  [[ -x $node_path ]] || fail "Vite+ could not provide Node $node_version"
-  export PATH="$(dirname "$node_path"):$PATH"
+# The builder image: Ubuntu like the old CI runners (the Linux archive copies libatomic from its
+# dpkg package), Vite+ with the commit's Node, Rust, and mingw for the Windows resource monitor.
+builder_image() {
+  local node="$1" dockerfile tag
+  read -r -d '' dockerfile <<'EOF' || true
+FROM ubuntu:24.04
+ARG NODE
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git zip unzip \
+      xz-utils patchelf libatomic1 build-essential python3 \
+ && if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64; fi \
+ && rm -rf /var/lib/apt/lists/*
+ENV RUSTUP_HOME=/opt/rustup VP_HOME=/opt/vite-plus VP_NODE_MANAGER=yes
+RUN curl --proto '=https' -fsSL https://sh.rustup.rs | CARGO_HOME=/opt/cargo sh -s -- -y --no-modify-path --profile minimal \
+ && if [ "$(dpkg --print-architecture)" = amd64 ]; then /opt/cargo/bin/rustup target add x86_64-pc-windows-gnu; fi
+RUN curl -fsSL https://vite.plus | bash
+ENV PATH=/opt/vite-plus/bin:/opt/cargo/bin:$PATH
+RUN mkdir /tmp/pin && cd /tmp/pin && printf '{"engines":{"node":"%s"}}' "$NODE" > package.json \
+ && node --version && vp pm cache dir && cd / && rm -rf /tmp/pin && chmod -R a+rwX /opt/vite-plus /opt/rustup
+EOF
+  tag="t3-runtime-builder:$(sha256sum <<<"$node $dockerfile" | cut -c1-12)"
+  if ! docker image inspect "$tag" >/dev/null 2>&1; then
+    log "building the builder image $tag"
+    docker build -q --build-arg "NODE=$node" -t "$tag" - <<<"$dockerfile" >&2 || return 1
+    docker images --format '{{.Repository}}:{{.Tag}}' t3-runtime-builder | grep -vxF "$tag" |
+      xargs -r docker rmi >/dev/null 2>&1 || true
+  fi
+  echo "$tag"
 }
 
-# A sparse checkout of the commit (no .repos/), cleaned of everything but node_modules.
-checkout() {
-  local sha=$1 src="$home/src"
-  if [[ ! -d $src/.git ]]; then
-    git init -q "$src"
-    git -C "$src" config core.sparseCheckout true
-    printf '/*\n!/.repos/\n' >"$src/.git/info/sparse-checkout"
-  fi
-  if [[ -n ${2:-} ]]; then
-    git -C "$src" fetch -q --no-tags "$2" "$sha"
-  fi
-  git -C "$src" checkout -q -f --detach "$sha"
-  git -C "$src" clean -q -ffdx -e node_modules
-  cd "$src"
+# Every step returns on failure: callers run this under `||`, where set -e is off.
+container() {
+  local version="$1"; shift
+  local dir="$cache/$version" node image
+  node="$(sed -nE 's/^ *"node": *"([^"]+)".*/\1/p' "$dir/src/package.json" | head -n 1)"
+  image="$(builder_image "$node")" || return 1
+  mkdir -p "$dir/out" "$dir/work" "$cache/home" || return 1
+  # One mount for the source and the pnpm store, so pnpm hardlinks instead of copying.
+  # A memory cap makes a build fail on its own instead of pushing a busy host into the OOM killer.
+  docker run --rm --name "t3-runtime-build-$version-$(hostname -s)" \
+    --memory "${T3_BUILD_MEMORY:-6g}" --memory-swap "${T3_BUILD_MEMORY:-6g}" \
+    --user "$(id -u):$(id -g)" -e HOME=/cache/home -e CI=1 -e CARGO_HOME=/cache/home/.cargo \
+    -v "$cache:/cache" -v "$self:/build-runtime.sh:ro" \
+    "$image" nice -n 19 ionice -c 3 bash /build-runtime.sh --inside "/cache/$version" "$version" "$@" ||
+    return 1
+  if compgen -G "$dir/work/out/*" >/dev/null; then mv "$dir/work/out/"* "$dir/out/" || return 1; fi
 }
 
-# Builds one archive into $home/stage and smoke-tests it.
-build_archive() {
-  local platform=$1 arch=$2 rust_target=$3 exe_target=${4:-}
-  local key="${platform/win/win32}-$arch" monitor="t3-resource-monitor" built
-  [[ $platform == win ]] && monitor+=.exe
-  local monitor_dir="$home/stage/monitor-$key"
-
-  step="building the $key resource monitor"
-  cargo build --locked --release --target "$rust_target" --manifest-path native/resource-monitor/Cargo.toml
-  rm -rf "$monitor_dir"
-  mkdir -p "$monitor_dir/$key"
-  cp "$CARGO_TARGET_DIR/$rust_target/release/$monitor" "$monitor_dir/$key/$monitor"
-
-  step="building the $key executable"
-  node apps/server/scripts/cli.ts build-exe ${exe_target:+--target "$exe_target"}
-
-  step="packing the $key archive"
-  node scripts/build-cli-archive.ts --platform "$platform" --arch "$arch" --version "$ver" \
-    --resource-monitor-dir "$monitor_dir" --output-dir "$home/stage"
-  built="$home/stage/t3-$ver-$key.$([[ $platform == win ]] && echo zip || echo tar.gz)"
-
-  step="checking the $key archive"
-  if [[ $platform == win ]]; then
-    # A Linux host cannot run t3.exe; check the layout install-runtime.ps1 unpacks.
-    local entries
-    entries="$(unzip -Z1 "$built")"
-    for entry in t3.exe "resource-monitor/$key/$monitor" client/index.html; do
-      grep -qxF "t3-$ver-$key/$entry" <<<"$entries" || fail "$built lacks $entry"
-    done
-  else
-    node scripts/smoke-cli-archive.ts --archive "$built" \
-      --expect-version "$(node -p 'require("./apps/server/package.json").version')"
-  fi
-}
-
-# Runs on the arm64 host: the commit was pushed to its checkout and the web build to server-dist.
-remote_build() {
-  ver=${1:0:12}
-  step="checking out $ver on $(hostname)"
-  checkout "$1"
-  cp -a "$home/server-dist" apps/server/dist
-  use_tools
-  step="installing dependencies on $(hostname)"
-  vp install --filter=t3... --filter=@t3tools/scripts...
-  build_archive linux arm64 aarch64-unknown-linux-gnu
-  say "succeeded: $home/stage/t3-$ver-linux-arm64.tar.gz"
-}
-
-remote_init() {
-  local src="$home/src"
-  mkdir -p "$home/stage"
-  rm -rf "$home/server-dist" "$home/stage"/t3-*
-  if [[ ! -d $src/.git ]]; then
-    git init -q "$src"
-    git -C "$src" config core.sparseCheckout true
-    printf '/*\n!/.repos/\n' >"$src/.git/info/sparse-checkout"
-  fi
-}
-
-on_arm64_host() {
-  # shellcheck disable=SC2029 # the arguments are meant to expand here
-  ssh "${ssh_opts[@]}" "$arm64_host" "$@"
-}
-
-build() {
-  local sha
-  sha="$(git -C "$source_repo" rev-parse --verify --quiet "$1^{commit}")" ||
-    fail "$1 is not a commit in $source_repo (git fetch first?)"
-  ver=${sha:0:12}
-  local files=("t3-$ver-linux-x64.tar.gz" "t3-$ver-win32-x64.zip" "t3-$ver-linux-arm64.tar.gz")
-  local missing=() file
-  for file in "${files[@]}"; do [[ -f $out/$file ]] || missing+=("$file"); done
-  if ((${#missing[@]} == 0)); then
-    say "succeeded: $ver was already built in $out"
-    return
-  fi
-
-  mkdir -p "$home/stage" "$out"
-  exec 9>"$home/lock"
-  step="waiting for another build"
-  flock 9
-  rm -rf "$home/stage"/t3-*
-
-  step="checking out $ver"
-  checkout "$sha" "$source_repo"
-  use_tools
-  step="installing dependencies"
-  vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
-  step="building the server and web client"
-  vp run --filter t3 build
-
-  local arm64_pid=
-  if [[ ! -f $out/${files[2]} ]]; then
-    step="sending $ver to $arm64_host"
-    on_arm64_host "bash -s -- remote-init" <"$script" >/dev/null
-    GIT_SSH_COMMAND="ssh ${ssh_opts[*]}" git push -q --force "$arm64_host:$remote_home/src" "$sha:refs/t3-runtime/build"
-    tar -C apps/server -cf - dist | on_arm64_host "mkdir -p $remote_home/server-dist && tar -C $remote_home/server-dist --strip-components=1 -xf -"
-    on_arm64_host "nice -n 19 ionice -c 3 bash -s -- remote-build $sha" <"$script" \
-      > >(sed "s/^/[$arm64_host] /") 2>&1 &
-    arm64_pid=$!
-  fi
-
-  # Plain ifs: set -e does not apply inside a function called from an && or || list.
-  if [[ ! -f $out/${files[0]} ]]; then
-    build_archive linux x64 x86_64-unknown-linux-gnu
-    mv "$home/stage/${files[0]}" "$out/"
-  fi
-  if [[ ! -f $out/${files[1]} ]]; then
-    build_archive win x64 x86_64-pc-windows-gnu win-x64
-    mv "$home/stage/${files[1]}" "$out/"
-  fi
-
-  if [[ -n $arm64_pid ]]; then
-    step="building linux-arm64 on $arm64_host"
-    wait "$arm64_pid"
-    step="copying the linux-arm64 archive from $arm64_host"
-    scp -q "${ssh_opts[@]}" "$arm64_host:$remote_home/stage/${files[2]}" "$home/stage/"
-    mv "$home/stage/${files[2]}" "$out/"
-    on_arm64_host "rm -f $remote_home/stage/${files[2]}"
-  fi
-
-  find "$out" -maxdepth 1 -name 't3-*' -mtime +14 -delete
-  say "succeeded: ${files[*]} in $out"
+remote_arm64() {
+  local sha="$1" version="$2" src="$3" out="$4"
+  local dir=".cache/t3-runtime-build/$version"
+  ssh "${ssh_opts[@]}" "$arm64_host" "rm -rf $dir && mkdir -p $dir/src"
+  git -C "$repo" archive --format=tar "$sha" -- . ':(exclude).repos' | gzip -1 |
+    ssh "${ssh_opts[@]}" "$arm64_host" "tar -xz -C $dir/src"
+  tar -C "$src" -cz apps/server/dist | ssh "${ssh_opts[@]}" "$arm64_host" "tar -xz -C $dir/src"
+  scp -q "${ssh_opts[@]}" "$self" "$arm64_host:$dir/build-runtime.sh"
+  ssh "${ssh_opts[@]}" "$arm64_host" \
+    "T3_BUILD_MEMORY=${T3_ARM64_BUILD_MEMORY:-3g} bash $dir/build-runtime.sh --container $version linux-arm64"
+  scp -q "${ssh_opts[@]}" "$arm64_host:$dir/out/t3-$version-linux-arm64.tar.gz" "$out/.t3-$version-linux-arm64.tar.gz"
+  mv "$out/.t3-$version-linux-arm64.tar.gz" "$out/t3-$version-linux-arm64.tar.gz"
+  ssh "${ssh_opts[@]}" "$arm64_host" "rm -rf $dir"
 }
 
 case "${1:-}" in
-  setup)
-    script="$(readlink -f "${BASH_SOURCE[0]}")"
-    step="setting up $(hostname)"
-    setup_host
-    step="setting up $arm64_host"
-    on_arm64_host "bash -s -- setup-host" <"$script"
-    ;;
-  setup-host) setup_host ;;
-  remote-init) remote_init ;;
-  remote-build) remote_build "$2" ;;
-  "" | -h | --help) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
-  *)
-    script="$(readlink -f "${BASH_SOURCE[0]}")"
-    if [[ -z ${T3_RUNTIME_LOW:-} ]]; then
-      low=(nice -n 19)
-      command -v ionice >/dev/null && low+=(ionice -c 3)
-      T3_RUNTIME_LOW=1 exec "${low[@]}" bash "$script" "$@"
-    fi
-    build "$1"
-    ;;
+  --inside) shift; inside "$@"; exit ;;
+  --container) shift; container "$@"; exit ;;
 esac
+
+rev=origin/main
+out="$HOME/.t3/runtime-archives"
+while (($#)); do
+  case "$1" in
+    --out) out="$2"; shift 2 ;;
+    -*) fail "unknown option $1" ;;
+    *) rev="$1"; shift ;;
+  esac
+done
+
+repo="${T3_REPO:-$(git -C "$(dirname "$self")" rev-parse --show-toplevel)}"
+sha="$(git -C "$repo" rev-parse --verify --quiet "$rev^{commit}")" || fail "$rev is not a commit in $repo (git fetch first?)"
+version="${sha:0:12}"
+mkdir -p "$out" "$cache"
+out="$(readlink -f "$out")"
+exec 9>"$out/.lock"
+flock 9
+
+file() { case "$1" in win32-x64) echo "t3-$version-$1.zip" ;; *) echo "t3-$version-$1.tar.gz" ;; esac; }
+missing=()
+for key in linux-x64 win32-x64 linux-arm64; do
+  [[ -s "$out/$(file "$key")" ]] || missing+=("$key")
+done
+if ((${#missing[@]} == 0)); then
+  echo "[build] reused: t3-$version (3 archives in $out)"
+  exit 0
+fi
+
+work="$cache/$version"
+arm64_pid=""
+cleanup() {
+  if [[ -n "$arm64_pid" ]]; then
+    kill "$arm64_pid" 2>/dev/null || true
+    ssh "${ssh_opts[@]}" "$arm64_host" "docker rm -f t3-runtime-build-$version-\$(hostname -s)" >/dev/null 2>&1 || true
+  fi
+  docker rm -f "t3-runtime-build-$version-$(hostname -s)" >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+log "building ${missing[*]} for $version"
+rm -rf "$work"
+mkdir -p "$work/src"
+git -C "$repo" archive --format=tar "$sha" -- . ':(exclude).repos' | tar -x -C "$work/src" ||
+  fail "could not unpack $version from $repo"
+
+local_keys=()
+arm64=false
+for key in "${missing[@]}"; do
+  if [[ "$key" == linux-arm64 ]]; then arm64=true; else local_keys+=("$key"); fi
+done
+
+# linux-arm64 needs only the JS bundle from here, so engage starts as soon as it exists.
+container "$version" bundle >&2 || fail "the JS bundle of $version did not build (log above)"
+
+if $arm64; then
+  remote_arm64 "$sha" "$version" "$work/src" "$out" >"$work/arm64.log" 2>&1 &
+  arm64_pid=$!
+fi
+if ((${#local_keys[@]})); then
+  container "$version" "${local_keys[@]}" >&2 || fail "${local_keys[*]} of $version did not build (log above)"
+  for key in "${local_keys[@]}"; do
+    mv "$work/out/$(file "$key")" "$out/$(file "$key")" || fail "$key of $version left no archive"
+  done
+fi
+if $arm64; then
+  status=0
+  wait "$arm64_pid" || status=$?
+  arm64_pid=""
+  sed 's/^/[engage] /' "$work/arm64.log" | tail -n 200 >&2
+  ((status == 0)) || fail "linux-arm64 of $version did not build on $arm64_host (log above)"
+fi
+
+echo "[build] succeeded: t3-$version (${missing[*]} built, in $out)"
