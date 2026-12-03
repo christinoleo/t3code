@@ -2524,6 +2524,7 @@
   "ac0de2a59d9c8860": "Dispositivo",
   "1354df9fb7278843": "Acompanhe um iOS Simulator ou Android Emulator.",
   "fdcd9643e2e63b15": "Faça uma pergunta paralela enquanto esta thread continua trabalhando.",
+  "987dc6b9898eff50": "Execução de workflow",
   "1944f04b75ddf26d": "Thread em {label}",
   "314cfeebf191ba0d": "precisa de aprovação",
   "4e5b7363441a3831": "precisa de resposta",
@@ -4549,6 +4550,15 @@
   "5c22704c8f35eb62": "Continuar em outra máquina",
   "f174b5d3c91658f9": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
   "619892264737e0aa": "Consultando as máquinas vinculadas…",
+  "63e8c7a0ef0513b5": "Threads relacionadas",
+  "05c120510a9b85d8": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " falhou"
+  ],
   "ac6f0547a17af482": "em execução",
   "ff6a691011a6c521": "com falha",
   "dcc2eb7f42d0ac64": "parada",
@@ -4584,7 +4594,6 @@
   "520c15dbd507b804": "Abrir o agente principal neste chat",
   "309b160785f6c473": "Abrir o fork neste chat",
   "6676cd4b8299663f": "Abrir a thread principal neste chat",
-  "63e8c7a0ef0513b5": "Threads relacionadas",
   "9996d9dac573001a": "Abrir em {label}",
   "15a601a94893277f": "Não foi possível abrir a thread principal",
   "5eb43f554a5b7a58": "A thread principal foi excluída",
@@ -4607,14 +4616,6 @@
   "d52abd756b3da5ee": "Mais ações da thread",
   "a65861ad58565591": "Chats paralelos · {runningSideChats} em execução",
   "dc28386e0a961d4d": "Chats paralelos",
-  "05c120510a9b85d8": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " falhou"
-  ],
   "0bc72950072ee1aa": [
     "em ",
     {
@@ -13269,15 +13270,19 @@
     },
     " precisa de um motivo."
   ],
+  "5459bf696a187c26": "Não foi possível carregar as execuções de workflow",
+  "d57c35d43b0f163a": "Esta execução não está aqui",
+  "c440c93e3a105306": "Este ambiente não tem nenhuma execução com esse link.",
+  "2400254d362de84d": "Carregando execuções de workflow…",
+  "f9919819866f0304": "Abrir em Workflows",
   "46d614fa7b4bf1e5": "Execuções de workflow",
+  "2c0f286e0418461d": "Execuções anteriores",
   "a18721fa8f328361": "Precisam de você",
   "bbf24e7920c1e86b": "Em execução",
   "8d6e18d2ad832db6": "Todas",
   "f25af5332ffc3734": "Nada aguarda você.",
   "c3f0119b8d6231f8": "Nada em execução.",
   "33028dfc1229eaa6": "Nenhuma execução ainda.",
-  "5459bf696a187c26": "Não foi possível carregar as execuções de workflow",
-  "d57c35d43b0f163a": "Esta execução não está aqui",
   "b9aae2f7cdb1a379": "Nenhuma execução de workflow ainda",
   "45a94c724845ec1d": "Outras",
   "8f15f66e545af7c0": "Quais execuções",
@@ -13289,7 +13294,6 @@
   "e4d1316c85ed7066": "Nenhuma pergunta desse tipo aguarda você.",
   "156ff7b625287a1e": "Ocultar puladas",
   "69b985b97ab45e6b": "Mostrar puladas ({count})",
-  "2400254d362de84d": "Carregando execuções de workflow…",
   "cae5c3205c01d062": [
     {
       "t": "span",
