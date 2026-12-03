@@ -64,7 +64,7 @@ export function WorkflowRunsAbout({
         label={gt("Previous runs")}
         rows={previous}
         expanded={false}
-        failedCount={previous.filter((node) => node.run.status === "stopped").length}
+        failedCount={0}
         icon={HistoryIcon}
         listLabel={gt("Previous runs")}
       >
