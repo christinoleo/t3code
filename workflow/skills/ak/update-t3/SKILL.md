@@ -9,6 +9,8 @@ Leo runs his fork (`christinoleo/t3code`) instead of the installed release. Repl
 
 Machines never build T3 Code. Every push to the fork's main runs the **Fork runtime** workflow (`.github/workflows/fork-runtime.yml`). It builds a self-contained archive per machine type (`linux-x64`, `linux-arm64`, `win32-x64`) and puts them on the rolling `fork-runtime` release as `t3-<commit12>-<key>.tar.gz|zip`, deleting the previous commit's. A machine downloads its archive, unpacks it under `~/.t3/fork-runtime/<commit12>`, points `current` at it, and deletes the others. The archive carries its own Node and native modules.
 
+The same archives build without GitHub on omarchy: `workflow/skills/ak/update-t3/build-runtime.sh [<commit>] [--out <dir>]` (default `origin/main` into `~/.t3/runtime-archives`). It builds `linux-x64` and `win32-x64` there and has engage build `linux-arm64` over ssh, each in a Docker Ubuntu builder at idle priority, and reuses archives a commit already has. Its last line is `[build] succeeded|reused|failed: ...`.
+
 The machines are every machine on Leo's tailnet that runs T3 Code. Find them on each run instead of keeping a list:
 
 ```sh
