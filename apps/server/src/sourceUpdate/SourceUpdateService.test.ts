@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  IssueTrackerKind,
+  IssueUnavailableError,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -16,6 +18,8 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -60,6 +64,10 @@ const makeService = (
     readonly systemd?: boolean;
     readonly providers?: ReadonlyArray<ServerProvider>;
     readonly upstreamConflicts?: boolean;
+    readonly autoSourceUpdate?: boolean;
+    readonly noTracker?: boolean;
+    /** systemd-run refuses the automatic run's unit, as when the checkout lacks the script. */
+    readonly launchFails?: boolean;
     /** Every fetch waits on this, so a test can hold one in flight. */
     readonly fetchGate?: Deferred.Deferred<void>;
   } = {},
@@ -68,6 +76,12 @@ const makeService = (
   const calls: Array<ReadonlyArray<string>> = [];
   const launches: Array<ThreadLaunch.ThreadLaunchInput> = [];
   const bootstraps: Array<ProjectService.ProjectBootstrapInput> = [];
+  const created: Array<{
+    readonly title: string;
+    readonly body: string;
+    readonly labels: ReadonlyArray<string>;
+  }> = [];
+  const links: Array<ThreadIssueService.LinkThreadIssueInput> = [];
   const fetchStarted = Deferred.makeUnsafe<void>();
   const layer = SourceUpdateService.layer.pipe(
     Layer.provideMerge(
@@ -87,6 +101,16 @@ const makeService = (
                 options.unitActive === true ? output("active\n") : output("inactive\n", 3),
               );
             }
+            if (
+              options.launchFails === true &&
+              input.command === "systemd-run" &&
+              input.args.includes("--unit")
+            ) {
+              return Effect.succeed({
+                ...output("", 1),
+                stderr: "Failed to find executable /src/t3code/auto-deploy.sh: No such file\n",
+              });
+            }
             if (input.command === "systemctl" || input.command === "systemd-run") {
               return Effect.succeed(output(""));
             }
@@ -99,6 +123,10 @@ const makeService = (
             if (args.includes("merge-tree")) {
               return Effect.succeed(output("tree\n", options.upstreamConflicts === true ? 1 : 0));
             }
+            if (args.includes("rev-parse --verify --quiet origin/main^{commit}")) {
+              return Effect.succeed(output("def5678\n"));
+            }
+            if (args.includes("built0..def5678")) return Effect.succeed(output("3\n"));
             if (args.includes("log -1")) return Effect.succeed(output("abc1234\0Add a thing\n"));
             if (args.includes("HEAD..origin/main")) return Effect.succeed(output("3\n"));
             if (args.includes("HEAD..upstream/main")) return Effect.succeed(output("", 128));
@@ -136,7 +164,28 @@ const makeService = (
             return Effect.succeed({ threadId, resumed: false } as ThreadLaunch.ThreadLaunchResult);
           },
         }),
-        ServerSettings.layerTest(),
+        Layer.mock(IssueService.IssueService)({
+          projectScope: (id) =>
+            options.noTracker === true
+              ? Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }))
+              : Effect.succeed({
+                  projectId: id,
+                  tracker: IssueTrackerKind.make("t3"),
+                  host: "t3",
+                  scope: id,
+                }),
+          create: (input) => {
+            created.push(input);
+            return Effect.succeed({ key: "30", displayKey: "T3-30", url: "t3://tasks/30" });
+          },
+        }),
+        Layer.mock(ThreadIssueService.ThreadIssueService)({
+          link: (input) => {
+            links.push(input);
+            return Effect.succeed({ alreadyLinked: false });
+          },
+        }),
+        ServerSettings.layerTest({ autoSourceUpdate: options.autoSourceUpdate ?? false }),
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-update-" }),
         Layer.fresh(SqlitePersistence.layerMemory),
         ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
@@ -144,8 +193,20 @@ const makeService = (
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { calls, launches, bootstraps, fetchStarted, layer };
+  return { calls, launches, bootstraps, created, links, fetchStarted, layer };
 };
+
+const scriptStarts = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
+  calls.filter((call) => call[0] === "systemd-run" && call.includes("--unit"));
+
+const insertRunningTurn = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+    VALUES ('run-1', 'thread-1', 1, 'claudeAgent', 'running', '2026-01-01T00:00:00Z', '{}')
+  `;
+});
 
 const fetchCalls = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((call) => call.includes("fetch")).length;
@@ -169,19 +230,60 @@ describe("SourceUpdateService", () => {
           finishedAt: "2026-01-02T00:00:00.000Z",
           message: "Updated to abc1234 Add a thing",
         },
+        lastRunTarget: null,
+        lastRunMachines: [],
       },
     );
     assert.deepEqual(SourceUpdateService.parseSourceUpdateLog("[source-update] started run-2\n"), {
       lastRunId: "run-2",
       lastResult: null,
+      lastRunTarget: null,
+      lastRunMachines: [],
     });
     // The format before run ids, still in the log of a server that just updated to this one.
     assert.deepEqual(
       SourceUpdateService.parseSourceUpdateLog(
         "[source-update] succeeded 2026-01-02T00:00:00Z Updated to abc1234 Add a thing\n",
       ),
-      { lastRunId: null, lastResult: null },
+      { lastRunId: null, lastResult: null, lastRunTarget: null, lastRunMachines: [] },
     );
+  });
+
+  it("reads the commit and each machine of the last automatic run only", () => {
+    const parsed = SourceUpdateService.parseSourceUpdateLog(
+      [
+        "[source-update] started run-1",
+        "[source-update] target aaa111",
+        "[deploy] omarchy: succeeded: aaa111 (linux-x64)",
+        "[source-update] started run-2",
+        "[source-update] target def5678",
+        "[build] succeeded: t3-def5678",
+        "[deploy] t3-def5678 from /home/leo/.t3/runtime-archives",
+        "[deploy] engage: unreachable: skipped",
+        "[deploy] distilo-1: failed: def5678 did not answer /health in 120s; back on aaa111",
+        "[deploy] omarchy: succeeded: def5678 (linux-x64)",
+        "[deploy] failed: 1 machine(s) did not take t3-def5678",
+        "[source-update] failed run-2 2026-01-02T00:00:00Z def5678 did not install on distilo-1.",
+      ].join("\n"),
+    );
+    assert.equal(parsed.lastRunTarget, "def5678");
+    assert.deepEqual(parsed.lastRunMachines, [
+      { host: "engage", outcome: "unreachable", detail: "skipped" },
+      {
+        host: "distilo-1",
+        outcome: "failed",
+        detail: "def5678 did not answer /health in 120s; back on aaa111",
+      },
+      { host: "omarchy", outcome: "succeeded", detail: "def5678 (linux-x64)" },
+    ]);
+  });
+
+  it.each([
+    ["/home/leo/.t3/fork-runtime/8a51d6ee1283/t3", "8a51d6ee1283"],
+    ["/home/leo/.t3/fork-runtime/current/t3", null],
+    ["/usr/lib/node/8a51d6ee1283/node", null],
+  ])("reads the runtime commit of %s: %s", (executable, commit) => {
+    assert.equal(SourceUpdateService.runtimeCommitOf(executable), commit);
   });
 
   it.each([
@@ -378,4 +480,131 @@ describe("SourceUpdateService", () => {
       assert.isFalse(calls.some((call) => call[0] === "systemd-run" && call.includes("--unit")));
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("fetches on every automatic check, even right after another fetch", () => {
+    const { layer, calls } = makeService({ autoSourceUpdate: true });
+    return Effect.gen(function* () {
+      const service = yield* SourceUpdateService.SourceUpdateService;
+      yield* service.autoUpdate;
+      const before = fetchCalls(calls);
+      yield* service.autoUpdate;
+      assert.isAbove(fetchCalls(calls), before);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("updates nothing automatically while the switch is off", () => {
+    const { layer, calls } = makeService();
+    return Effect.gen(function* () {
+      const service = yield* SourceUpdateService.SourceUpdateService;
+      yield* service.autoUpdate;
+      assert.equal(fetchCalls(calls), 0);
+      assert.deepEqual(scriptStarts(calls), []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "builds and deploys a new origin/main once, while turns run, leaving upstream alone",
+    () => {
+      const { layer, calls, launches } = makeService({
+        autoSourceUpdate: true,
+        upstreamConflicts: true,
+      });
+      return Effect.gen(function* () {
+        yield* insertRunningTurn;
+        const service = yield* SourceUpdateService.SourceUpdateService;
+        yield* service.autoUpdate;
+        yield* service.autoUpdate;
+        const starts = scriptStarts(calls);
+        assert.equal(starts.length, 1);
+        assert.includeMembers(
+          [...(starts[0] ?? [])],
+          ["--setenv=T3CODE_SOURCE_UPDATE_TARGET=def5678", "RuntimeMaxSec=7200"],
+        );
+        assert.equal(starts[0]?.at(-1), `${CHECKOUT}/workflow/skills/ak/update-t3/auto-deploy.sh`);
+        assert.isFalse(calls.some((call) => call.includes("merge-tree")));
+        assert.equal(launches.length, 0);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  const failAutomaticRun = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
+    Effect.gen(function* () {
+      const service = yield* SourceUpdateService.SourceUpdateService;
+      yield* service.autoUpdate;
+      const runId = scriptStarts(calls)[0]
+        ?.find((arg) => arg.startsWith("--setenv=T3CODE_SOURCE_UPDATE_RUN_ID="))
+        ?.split("=")[2];
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        `${config.logsDir}/source-update.log`,
+        `[source-update] started ${runId}\nerror TS2322 in server.ts\n[build] failed: the JS bundle of def5678 did not build (log above)\n[source-update] failed ${runId} 2026-01-02T00:00:00Z Building def5678 failed: the JS bundle of def5678 did not build (log above)\n`,
+      );
+      yield* service.autoUpdate;
+      yield* service.autoUpdate;
+    });
+
+  it.effect("reports a failed automatic run once, with a task and a chat linked to it", () => {
+    const { layer, calls, created, launches, links } = makeService({ autoSourceUpdate: true });
+    return Effect.gen(function* () {
+      yield* failAutomaticRun(calls);
+
+      assert.equal(scriptStarts(calls).length, 1);
+      assert.equal(created.length, 1);
+      assert.equal(created[0]?.title, "Automatic update to def5678 failed");
+      assert.deepEqual(created[0]?.labels, ["kind/build"]);
+      assert.include(
+        created[0]?.body,
+        "Building def5678 failed: the JS bundle of def5678 did not build (log above)",
+      );
+      assert.include(created[0]?.body, "error TS2322 in server.ts");
+      assert.equal(launches.length, 1);
+      assert.equal(launches[0]?.title, "Automatic update to def5678 failed");
+      assert.include(launches[0]?.initialMessage?.text, "T3-30 (t3://tasks/30)");
+      assert.include(launches[0]?.initialMessage?.text, "error TS2322 in server.ts");
+      assert.deepEqual(
+        links.map((link) => [link.threadId, link.displayKey]),
+        [[threadId, "T3-30"]],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("still opens the failure chat when the project has no issue tracker", () => {
+    const { layer, calls, created, launches, links } = makeService({
+      autoSourceUpdate: true,
+      noTracker: true,
+    });
+    return Effect.gen(function* () {
+      yield* failAutomaticRun(calls);
+      assert.equal(created.length, 0);
+      assert.equal(launches.length, 1);
+      assert.include(launches[0]?.initialMessage?.text, "No task could be filed");
+      assert.include(launches[0]?.initialMessage?.text, "error TS2322 in server.ts");
+      assert.deepEqual(links, []);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "reports an automatic run systemd-run refuses once, and does not launch it again",
+    () => {
+      const { layer, calls, created, launches } = makeService({
+        autoSourceUpdate: true,
+        launchFails: true,
+      });
+      return Effect.gen(function* () {
+        yield* failAutomaticRun(calls);
+        assert.equal(scriptStarts(calls).length, 1);
+        assert.equal(created.length, 1);
+        assert.equal(launches.length, 1);
+        assert.include(
+          launches[0]?.initialMessage?.text,
+          "Could not start auto-deploy.sh: Failed to find executable /src/t3code/auto-deploy.sh",
+        );
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const attempt = yield* fs.readFileString(`${config.logsDir}/source-update-auto.json`);
+        assert.include(attempt, '"commit":"def5678"');
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

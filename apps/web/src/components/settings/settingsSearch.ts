@@ -1506,6 +1506,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     cloudOnly: true,
   },
   {
+    id: "auto-source-update",
+    title: msg("Update automatically"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [msg("origin main build deploy machines runtime restart self update automatic")],
+  },
+  {
     id: "preview-tunnel",
     title: msg("Preview tunnel"),
     to: "/settings/access",

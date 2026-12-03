@@ -428,6 +428,7 @@ function ConnectionsSettingsContent({
     serverEnvironment.updateStateAtom(primaryEnvironmentId),
   );
   const primarySourceUpdate = useCanSourceUpdate(primaryEnvironmentId);
+  const updatePrimarySettings = useUpdateEnvironmentSettings(primaryEnvironmentId);
   const [isAdvertisedEndpointListExpanded, setIsAdvertisedEndpointListExpanded] = useState(false);
   const defaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.defaultAdvertisedEndpointKey,
@@ -1392,6 +1393,23 @@ function ConnectionsSettingsContent({
                   ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
                     <LocalVersionStatusLabel />
                   ) : undefined
+                }
+              />
+            ) : null}
+            {canManageLocalBackend && primarySourceUpdate && primaryServerConfig ? (
+              <SettingsRow
+                title={searchableSetting("auto-source-update").title}
+                description={gt(
+                  "Build each new commit on origin/main within a few minutes and install it on every machine, even while agents work; their turns continue after the restart. Merging upstream stays a button press. A machine that fails keeps its previous runtime, and the failure opens a chat and a task.",
+                )}
+                control={
+                  <Switch
+                    checked={primaryServerConfig.settings.autoSourceUpdate}
+                    aria-label={gt("Update automatically")}
+                    onCheckedChange={(enabled) =>
+                      void updatePrimarySettings({ autoSourceUpdate: enabled })
+                    }
+                  />
                 }
               />
             ) : null}

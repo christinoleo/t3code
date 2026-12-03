@@ -789,7 +789,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
-  SourceUpdateService.layer.pipe(Layer.provide(ProcessRunner.layer)),
+  SourceUpdateService.layer.pipe(
+    Layer.provide(ProcessRunner.layer),
+    Layer.provide(layerThreadIssueService),
+    Layer.provide(layerIssueService),
+  ),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
   DaemonService.layer,
 ).pipe(
