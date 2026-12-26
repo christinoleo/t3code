@@ -1,13 +1,9 @@
-import type {
-  EnvironmentId,
-  ServerConfig,
-  ServerSourceUpdateStatus,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig, ServerSourceUpdateStatus } from "@t3tools/contracts/server";
 import type { SourceUpdateRun } from "@t3tools/client-runtime/state/server";
-import { msg } from "gt-react";
+import { mSource, msg, part, plural } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type SourceUpdatePhase =
   | { readonly kind: "idle" }
@@ -75,7 +71,7 @@ export function resolveSourceUpdatePhase(input: {
   readonly resolve?: MessageResolver;
 }): SourceUpdatePhase {
   const { status, run } = input;
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const settled = settledRun(status, resolve);
   // Past the server's own limit even a status that still says running is stale.
   if (
@@ -116,7 +112,7 @@ export function supportsSourceUpdate(config: Pick<ServerConfig, "environment"> |
 /** What the source checkout needs, or how the last update went; null while there is nothing. */
 export function sourceUpdateSummary(
   phase: SourceUpdatePhase,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   switch (phase.kind) {
     case "idle":
@@ -126,26 +122,35 @@ export function sourceUpdateSummary(
       return [
         phase.behindOrigin > 0
           ? resolve(
-              msg(
-                "{count, plural, one {{branch} is {count} commit ahead} other {{branch} is {count} commits ahead}}",
-              ),
-              { branch: "origin/main", count: phase.behindOrigin },
+              msg`${plural(
+                { count: phase.behindOrigin },
+                {
+                  one: part`${{ branch: "origin/main" }} is ${{ count: phase.behindOrigin }} commit ahead`,
+                  other: part`${{ branch: "origin/main" }} is ${{ count: phase.behindOrigin }} commits ahead`,
+                },
+              )}`,
             )
           : null,
         phase.upstreamAhead > 0
           ? resolve(
-              msg(
-                "{count, plural, one {{branch} is {count} commit ahead} other {{branch} is {count} commits ahead}}",
-              ),
-              { branch: "upstream/main", count: phase.upstreamAhead },
+              msg`${plural(
+                { count: phase.upstreamAhead },
+                {
+                  one: part`${{ branch: "upstream/main" }} is ${{ count: phase.upstreamAhead }} commit ahead`,
+                  other: part`${{ branch: "upstream/main" }} is ${{ count: phase.upstreamAhead }} commits ahead`,
+                },
+              )}`,
             )
           : null,
         phase.unbuilt > 0
           ? resolve(
-              msg(
-                "{count, plural, one {{count} commit not built} other {{count} commits not built}}",
-              ),
-              { count: phase.unbuilt },
+              msg`${plural(
+                { count: phase.unbuilt },
+                {
+                  one: part`${{ count: phase.unbuilt }} commit not built`,
+                  other: part`${{ count: phase.unbuilt }} commits not built`,
+                },
+              )}`,
             )
           : null,
       ]
@@ -154,9 +159,9 @@ export function sourceUpdateSummary(
     case "running":
       return resolve(msg("Updating from source…"));
     case "succeeded":
-      return phase.message || resolve(msg("Updated to {sha}"), { sha: phase.sha });
+      return phase.message || resolve(msg`Updated to ${{ sha: phase.sha }}`);
     case "failed":
-      return resolve(msg("Update failed: {message}"), { message: phase.message });
+      return resolve(msg`Update failed: ${{ message: phase.message }}`);
   }
 }
 
@@ -205,7 +210,7 @@ export function collectSourceUpdateMachines(
 /** The pill names the state that most needs attention; null hides it. */
 export function sourceUpdatePillLabel(
   machines: ReadonlyArray<SourceUpdateMachine>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const has = (kind: SourceUpdatePhase["kind"]) =>
     machines.some(({ phase }) => phase.kind === kind);
@@ -215,6 +220,6 @@ export function sourceUpdatePillLabel(
   const available = machines.filter(({ phase }) => phase.kind === "available");
   if (available.length === 0) return null;
   return available.length === 1
-    ? resolve(msg("Update · {machine}"), { machine: available[0]!.label })
-    : resolve(msg("Update · {count} machines"), { count: available.length });
+    ? resolve(msg`Update · ${{ machine: available[0]!.label }}`)
+    : resolve(msg`Update · ${{ count: available.length }} machines`);
 }

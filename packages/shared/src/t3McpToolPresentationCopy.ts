@@ -1,5 +1,5 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { resolveT3McpToolDefinition, type T3McpToolPresentation } from "./t3McpToolPresentation.ts";
 
@@ -97,10 +97,6 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Search thread content", msg("Search thread content")],
   ["Read thread transfers", msg("Read thread transfers")],
   ["Organize a thread", msg("Organize a thread")],
-  ["Move a thread to a folder", msg("Move a thread to a folder")],
-  ["Remove a thread from its folder", msg("Remove a thread from its folder")],
-  ["Rename a folder", msg("Rename a folder")],
-  ["Delete a folder", msg("Delete a folder")],
   ["Update T3 thread metadata", msg("Update T3 thread metadata")],
   ["List workspace branches", msg("List workspace branches")],
   ["List preview tabs", msg("List preview tabs")],
@@ -110,11 +106,12 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Ask to link an environment", msg("Ask to link an environment")],
   ["Forget a linked environment", msg("Forget a linked environment")],
   ["Update environment preferences", msg("Update environment preferences")],
-  ["Read MCP servers", msg("Read MCP servers")],
-  ["Update an MCP server", msg("Update an MCP server")],
   ["Read themes", msg("Read themes")],
   ["Set the theme", msg("Set the theme")],
   ["Configure the factory", msg("Configure the factory")],
+  ["List MCP servers", msg("List MCP servers")],
+  ["Set up an MCP server", msg("Set up an MCP server")],
+  ["Remove an MCP server", msg("Remove an MCP server")],
   ["Launch a project thread", msg("Launch a project thread")],
   ["List projects", msg("List projects")],
   ["Read a project", msg("Read a project")],
@@ -128,14 +125,13 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Preview an HTML page", msg("Preview an HTML page")],
   ["Render an HTML page", msg("Render an HTML page")],
   ["Send a message", msg("Send a message")],
-  ["Send feedback to T3", msg("Send feedback to T3")],
 ]);
 
 /** @public */
 export function resolveT3McpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): T3McpToolPresentation | null {
   const definition = resolveT3McpToolDefinition(toolName, input);
   if (definition === null) return null;

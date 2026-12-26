@@ -1,4 +1,5 @@
-import { factoryProjectSettingsOf, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { factoryProjectSettingsOf } from "@t3tools/contracts/factory";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import { configure } from "../../../factory/FactorySettings.ts";
@@ -30,7 +31,7 @@ export const layer = McpToolAccess.toLayer(FactoryToolkit, {
                 new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail }),
               ),
             ServerSettingsError: () => Effect.fail(unavailable()),
-            ProjectOperationError: () => Effect.fail(unavailable()),
+            ProjectStoreV2Error: () => Effect.fail(unavailable()),
           }),
         );
         return yield* scope.thread === undefined

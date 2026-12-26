@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the repo's workflow skills.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the repo's workflow skills.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

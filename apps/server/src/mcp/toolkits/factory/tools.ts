@@ -1,17 +1,17 @@
+import { FactoryProjectSettings, FactoryProjectSettingsPatch } from "@t3tools/contracts/factory";
 import {
-  FactoryProjectSettings,
-  FactoryProjectSettingsPatch,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as IssueTrackerConnections from "../../../issue/IssueTrackerConnections.ts";
+import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as ProjectService from "../../../project/ProjectService.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -23,7 +23,7 @@ const FactoryConfigureTool = Tool.make("factory_configure", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     ThreadCommandExecutor.ThreadCommandExecutor,
-    ProjectService.ProjectService,
+    ProjectStore.ProjectStoreV2,
     Settings.ServerSettingsService,
     IssueTrackerConnections.IssueTrackerConnections,
   ],

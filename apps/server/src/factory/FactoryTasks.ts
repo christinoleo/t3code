@@ -12,13 +12,8 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
-import {
-  TASK_LABEL,
-  TaskKind,
-  TaskState,
-  TASK_TRACKER_KIND,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { TASK_LABEL, TaskKind, TaskState, TASK_TRACKER_KIND } from "@t3tools/contracts/factory";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { Actor, isOpen, OPEN_STATES, refusal, revives } from "./taskModel.ts";

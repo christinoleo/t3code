@@ -1,5 +1,5 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
-import type { IssueRelations, IssueRelationTarget } from "@t3tools/contracts";
+import type { IssueRelations, IssueRelationTarget } from "@t3tools/contracts/issue";
 import { useGT } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
@@ -19,11 +19,7 @@ function IssueRelationRow(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("{status} issue {key}, {title}", {
-        status: status.label,
-        key: props.target.displayKey,
-        title: props.target.title,
-      })}
+      accessibilityLabel={gt`${{ status: status.label }} issue ${{ key: props.target.displayKey }}, ${{ title: props.target.title }}`}
       onPress={() =>
         navigation.dispatch(
           StackActions.push("Issue", {
@@ -58,22 +54,22 @@ export function IssueRelationsSection(props: {
   const groups = [
     {
       name: "parent",
-      label: gt("Parent", { $context: "issue relation: the issue this one is part of" }),
+      label: gt({ context: "issue relation: the issue this one is part of" })`Parent`,
       targets: relations.parent ? [relations.parent] : [],
     },
     {
       name: "children",
-      label: gt("Children", { $context: "issue relation: issues that are part of this one" }),
+      label: gt({ context: "issue relation: issues that are part of this one" })`Children`,
       targets: relations.children,
     },
     {
       name: "blocked-by",
-      label: gt("Blocked by", { $context: "issue relation: issues that must finish first" }),
+      label: gt({ context: "issue relation: issues that must finish first" })`Blocked by`,
       targets: relations.blockedBy,
     },
     {
       name: "blocking",
-      label: gt("Blocking", { $context: "issue relation: issues waiting on this one" }),
+      label: gt({ context: "issue relation: issues waiting on this one" })`Blocking`,
       targets: relations.blocking,
     },
   ].filter((group) => group.targets.length > 0);

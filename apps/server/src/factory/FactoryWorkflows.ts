@@ -1,9 +1,7 @@
-import {
-  factoryProjectSettingsOf,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { factoryProjectSettingsOf } from "@t3tools/contracts/factory";
+import { type OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowReferenceKind, type WorkflowRunSubject } from "@t3tools/contracts/workflow";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Layer from "effect/Layer";
@@ -19,18 +17,25 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { BuiltInWorkflows } from "../workflows/builtIn.ts";
 import { text } from "../workflows/workflow.ts";
 import * as Workflows from "../workflows/Workflows.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 import { FACTORY_WORKFLOW, FactoryStepError, MAIN, makeFactoryRun, taskTag } from "./factoryRun.ts";
 import { runMergedCheck } from "./mergedCheck.ts";
 
 /**
- * A task an agent step filed, as a split, belongs to its run's owning chat, not to the step; one a
- * step of a run no chat owns filed has no owner, as a task filed outside a chat has none.
+ * A task an agent step filed, as a split, belongs to the chat its run is about, not to the step;
+ * one a step of a run about no chat filed has no owner, as a task filed outside a chat has none.
  */
 export const owningChatOf = (
   filer: ThreadId,
-  shell: Pick<OrchestrationV2ThreadShell, "workflowRun" | "lineage"> | null,
-): ThreadId | null => (shell?.workflowRun === undefined ? filer : shell.lineage.parentThreadId);
+  shell: Pick<OrchestrationV2ThreadShell, "workflowRun"> | null,
+  runSubject: Pick<WorkflowRunSubject, "kind" | "key"> | null,
+): ThreadId | null =>
+  shell?.workflowRun === undefined
+    ? filer
+    : runSubject?.kind === WorkflowReferenceKind.thread
+      ? ThreadId.make(runSubject.key)
+      : null;
 
 const baseRef = `refs/remotes/origin/${MAIN}`;
 
@@ -49,6 +54,8 @@ export const layer = Layer.effect(
     const processes = yield* ProcessRunner.ProcessRunner;
     const { worktreesDir } = yield* ServerConfig;
     const path = yield* Path.Path;
+    // Read-only: only a step's run's subject is looked up, and the runtime owns the writing store.
+    const runs = yield* WorkflowStore.make;
     const git = (operation: string) => (cwd: string, args: ReadonlyArray<string>) =>
       Effect.map(vcs.execute({ operation, cwd, args, timeoutMs: 120_000 }), (result) =>
         result.stdout.trim(),
@@ -75,7 +82,19 @@ export const layer = Layer.effect(
         shell.lineage.relationshipToParent === "subagent" &&
         shell.lineage.parentThreadId !== null
           ? owningChat(shell.lineage.parentThreadId)
-          : Effect.succeed(owningChatOf(threadId, shell)),
+          : Effect.map(
+              shell?.workflowRun === undefined
+                ? Effect.undefined
+                : runs.run(shell.workflowRun.runId),
+              (run) =>
+                owningChatOf(
+                  threadId,
+                  shell,
+                  run === undefined || run.subject_json === null
+                    ? null
+                    : WorkflowStore.subjectOf(run.subject_json),
+                ),
+            ),
       );
     return [
       makeFactoryRun({

@@ -1,12 +1,8 @@
 // One durable run per task: build, wait for checks, review, check the merge, merge. Judgment
 // lives in the worker and reviewer skills; their questions to Leo are their own, in their chats.
-import {
-  FactoryProjectSettings,
-  IssueTrackerKind,
-  ProjectId,
-  TASK_TRACKER_KIND,
-  TaskState,
-} from "@t3tools/contracts";
+import { FactoryProjectSettings, TASK_TRACKER_KIND, TaskState } from "@t3tools/contracts/factory";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -130,7 +126,7 @@ export const makeFactoryRun = (deps: FactoryDeps) =>
         }
         const name = displayKey(key.number);
         yield* title(`${name}: ${task.title}`);
-        // The chat that filed the task owns the run: its agents are that chat's subagents.
+        // The run is about the chat that filed the task, so it shows on that chat.
         yield* subject(task.filedBy === null ? task.url : { threadId: task.filedBy });
         yield* tags([taskTag(key)]);
         const settings = yield* step(

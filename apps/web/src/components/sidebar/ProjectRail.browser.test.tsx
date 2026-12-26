@@ -30,17 +30,22 @@ async function cancelTouch(target: Element, x: number, y: number) {
   await act(() => touch(target, "touchcancel", x, y));
 }
 
+const opsTile = {
+  kind: "thread-group",
+  key: "thread-group:ops",
+  threadGroup: { id: "ops", name: "ops" },
+} as const;
+
 function renderRail(onTileMenu = vi.fn(), onSelect = vi.fn()) {
   return render(
     <ProjectRail
-      tiles={[{ kind: "folder", key: "tag:ops", tag: "ops" }]}
+      tiles={[opsTile]}
       threads={[]}
       selectedKeys={[]}
       onSelectAll={vi.fn()}
       onUnscope={vi.fn()}
       onSelect={onSelect}
       onMove={vi.fn()}
-      folderIcons={{}}
       onTileMenu={onTileMenu}
     />,
   );
@@ -50,7 +55,7 @@ const liveOpsThread = {
   id: "live",
   environmentId: "env",
   projectId: "p",
-  tags: ["ops"],
+  group: { id: "ops", name: "ops" },
   pinnedAt: null,
   settledOverride: null,
   snoozedUntil: null,
@@ -64,8 +69,12 @@ function ScopedRail(props: { initialKeys: string[] }) {
   return (
     <ProjectRail
       tiles={[
-        { kind: "folder", key: "tag:ops", tag: "ops" },
-        { kind: "folder", key: "tag:docs", tag: "docs" },
+        opsTile,
+        {
+          kind: "thread-group",
+          key: "thread-group:docs",
+          threadGroup: { id: "docs", name: "docs" },
+        },
       ]}
       threads={[liveOpsThread]}
       selectedKeys={selectedKeys}
@@ -73,7 +82,6 @@ function ScopedRail(props: { initialKeys: string[] }) {
       onUnscope={(keys) => setSelectedKeys(selectedKeys.filter((key) => !keys.includes(key)))}
       onSelect={vi.fn()}
       onMove={vi.fn()}
-      folderIcons={{}}
       onTileMenu={vi.fn()}
     />
   );
@@ -83,7 +91,9 @@ describe("ProjectRail hide idle", () => {
   it("takes idle tiles out of the filter, so a shown idle tile leaves the rail", async () => {
     // The toggle persists, and a hidden idle tile would be missing from the tests after this one.
     using _storage = { [Symbol.dispose]: () => localStorage.clear() };
-    await using screen = await render(<ScopedRail initialKeys={["tag:ops", "tag:docs"]} />);
+    await using screen = await render(
+      <ScopedRail initialKeys={["thread-group:ops", "thread-group:docs"]} />,
+    );
     await userEvent.click(screen.getByRole("button", { name: "Hide idle projects" }));
     expect(screen.container.querySelector("button[aria-label=docs]")).toBeNull();
     expect(screen.container.querySelector("button[aria-label=ops]")).not.toBeNull();
@@ -117,7 +127,7 @@ describe("ProjectRail touch", () => {
     await lift(tile, x + 4, y + 4);
     await act(() => touch(tile, "touchend", x + 4, y + 4));
     expect(onTileMenu).toHaveBeenCalledWith(
-      expect.objectContaining({ key: "tag:ops" }),
+      expect.objectContaining({ key: "thread-group:ops" }),
       expect.anything(),
     );
   });

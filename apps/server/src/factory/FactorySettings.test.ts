@@ -1,41 +1,67 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  FactorySettings,
-  type IssueTrackerBindProjectInput,
-  type OrchestrationProjectShell,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { FactorySettings } from "@t3tools/contracts/factory";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as FactoryFixtures from "../../testkit/FactoryFixtures.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FactoryTasks from "./FactoryTasks.ts";
 import { configure } from "./FactorySettings.ts";
+import * as TaskTracker from "./TaskTracker.ts";
 
 const ALPHA = ProjectId.make("alpha");
 const NO_DEFAULT = ProjectId.make("no-default");
 const MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" };
-const binds: Array<IssueTrackerBindProjectInput> = [];
-const SHELLS: Record<string, OrchestrationProjectShell> = {
-  [ALPHA]: { id: ALPHA, title: "Alpha" } as OrchestrationProjectShell,
-  [NO_DEFAULT]: { id: NO_DEFAULT, title: "No default" } as OrchestrationProjectShell,
-};
+const T3_BINDING = { tracker: "t3", scope: "alpha" };
 
+const registry = Layer.effect(
+  IssueTrackerRegistry.IssueTrackerRegistry,
+  Effect.map(TaskTracker.make, (api) => IssueTrackerRegistry.fromTrackers([api])),
+).pipe(Layer.provide(FactoryTasks.layer));
+const secrets = ServerSecretStore.layer.pipe(
+  Layer.provide(ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-factory-" })),
+  Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+);
 const layer = Layer.mergeAll(
   ServerSettings.ServerSettingsService.layerTest({
     projectSettingsOverrides: { [ALPHA]: { defaultModelSelection: MODEL } },
   }),
-  Layer.mock(ProjectService.ProjectService)({
-    getShell: (projectId) => Effect.succeed(Option.fromNullishOr(SHELLS[projectId])),
-  }),
-  Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({
-    bindProject: (input) => Effect.sync(() => void binds.push(input)),
-  }),
+  IssueTrackerConnections.layer.pipe(
+    Layer.provide(Layer.mergeAll(registry, secrets, NodeCrypto.layer)),
+  ),
+).pipe(
+  Layer.provideMerge(IssueTrackerBindings.layer),
+  Layer.provideMerge(
+    Layer.merge(
+      FactoryFixtures.layerEnvironment("env"),
+      FactoryFixtures.layerProjects([
+        { id: ALPHA, title: "Alpha" },
+        { id: NO_DEFAULT, title: "No default" },
+      ]),
+    ),
+  ),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
+
+const bindingOf = (projectId: ProjectId) =>
+  Effect.flatMap(IssueTrackerBindings.IssueTrackerBindingsRepository, (bindings) =>
+    Effect.map(bindings.list(projectId), (all) => all.get(projectId) ?? null),
+  );
+const unbind = (projectId: ProjectId) =>
+  Effect.flatMap(IssueTrackerBindings.IssueTrackerBindingsRepository, (bindings) =>
+    bindings.set({ projectId, binding: null, updatedAt: "2026-11-28T00:00:00.000Z" }),
+  );
 
 it.effect("turning the factory on binds its queue and turns on Workflows", () =>
   Effect.gen(function* () {
@@ -44,16 +70,19 @@ it.effect("turning the factory on binds its queue and turns on Workflows", () =>
     const on = yield* configure(ALPHA, { enabled: true, budgets: { fixRounds: 3 } });
     expect(on).toMatchObject({ enabled: true, budgets: { fixRounds: 3, infraRetries: 3 } });
     expect((yield* settings.getSettings).workflowsEnabled).toBe(true);
-    expect(binds).toEqual([{ projectId: ALPHA, binding: { tracker: "t3", scope: "alpha" } }]);
+    expect(yield* bindingOf(ALPHA)).toMatchObject(T3_BINDING);
 
     yield* settings.updateSettings({ workflowsEnabled: false });
     yield* configure(ALPHA, { enabled: false });
+    yield* unbind(ALPHA);
     const again = yield* configure(ALPHA, { enabled: true, reviewer: MODEL });
     expect(again).toMatchObject({ budgets: { fixRounds: 3 }, reviewer: MODEL });
     expect((yield* settings.getSettings).workflowsEnabled).toBe(true);
+    expect(yield* bindingOf(ALPHA)).toMatchObject(T3_BINDING);
 
+    yield* unbind(ALPHA);
     yield* configure(ALPHA, { mergeMethod: "rebase" });
-    expect(binds).toHaveLength(2);
+    expect(yield* bindingOf(ALPHA)).toBeNull();
     expect(
       yield* Effect.flip(configure(ProjectId.make("nowhere"), { enabled: true })),
     ).toMatchObject({ code: "invalid_request" });
@@ -87,7 +116,7 @@ it.effect("the factory refuses to be on with no builder and no default model to 
   Effect.gen(function* () {
     const refused = yield* Effect.flip(configure(NO_DEFAULT, { enabled: true }));
     expect(refused).toMatchObject({ code: "invalid_request" });
-    expect(binds.filter((bind) => bind.projectId === NO_DEFAULT)).toEqual([]);
+    expect(yield* bindingOf(NO_DEFAULT)).toBeNull();
 
     expect(yield* configure(NO_DEFAULT, { enabled: true, builder: MODEL })).toMatchObject({
       enabled: true,

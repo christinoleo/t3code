@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ServerSourceUpdateStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSourceUpdateStatus } from "@t3tools/contracts/server";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { CircleArrowUpIcon, CircleStopIcon } from "lucide-react";
@@ -48,10 +49,10 @@ export function SourceUpdateStatus({
     (!full
       ? null
       : status !== null
-        ? (status.updateUnavailableReason ?? gt("Up to date at {sha}", { sha: status.head.sha }))
+        ? (status.updateUnavailableReason ?? gt`Up to date at ${{ sha: status.head.sha }}`)
         : failed
-          ? gt("Could not read the source checkout. Check the server log.")
-          : gt("Checking the checkout…"));
+          ? gt`Could not read the source checkout. Check the server log.`
+          : gt`Checking the checkout…`);
   if (text === null) return null;
   const summary = (
     <span className={phase.kind === "failed" ? "text-destructive text-xs" : "text-xs"}>{text}</span>
@@ -77,22 +78,18 @@ function AutomaticRunMachines({
   return (
     <span className="text-muted-foreground text-xs">
       {status.lastRunMachines.length === 0
-        ? gt("Automatic update to {sha}", { sha })
-        : gt("Automatic update to {sha}: {machines}", {
-            sha,
+        ? gt`Automatic update to ${{ sha }}`
+        : gt`Automatic update to ${{ sha }}: ${{
             machines: status.lastRunMachines
               .map((machine) =>
                 machine.outcome === "succeeded"
-                  ? gt("{host} updated", { host: machine.host })
+                  ? gt`${{ host: machine.host }} updated`
                   : machine.outcome === "unreachable"
-                    ? gt("{host} offline, skipped", { host: machine.host })
-                    : gt("{host} failed ({detail})", {
-                        host: machine.host,
-                        detail: machine.detail,
-                      }),
+                    ? gt`${{ host: machine.host }} offline, skipped`
+                    : gt`${{ host: machine.host }} failed (${{ detail: machine.detail }})`,
               )
               .join(" · "),
-          })}
+          }}`}
     </span>
   );
 }
@@ -113,10 +110,10 @@ export function SourceUpdateButton({
   const cancellable = canCancelSourceUpdate(phase);
   if (!cancellable && !canRunSourceUpdate(status, phase)) return null;
   const label = cancellable
-    ? gt("Cancel update")
+    ? gt`Cancel update`
     : phase.kind === "failed"
-      ? gt("Retry update")
-      : gt("Update", { $context: "verb, updates the server from source" });
+      ? gt`Retry update`
+      : gt({ context: "verb, updates the server from source" })`Update`;
   const onClick = () => void (cancellable ? cancel(environmentId) : update(environmentId));
   if (appearance === "icon") {
     return (

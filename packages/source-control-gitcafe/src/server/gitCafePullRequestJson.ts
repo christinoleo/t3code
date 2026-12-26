@@ -7,16 +7,18 @@ import {
   NonNegativeInt,
   PositiveInt,
   TrimmedNonEmptyString,
-  type PullRequestActor,
-  type PullRequestCheck,
-  type PullRequestChecksState,
-  type PullRequestComment,
-  type PullRequestReaction,
-  type PullRequestReactionContent,
-  type PullRequestReviewerCandidate,
-  type PullRequestReviewThread,
-  type PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestActor,
+  PullRequestCheck,
+  PullRequestChecksState,
+  PullRequestComment,
+  PullRequestReaction,
+  PullRequestReactionContent,
+  PullRequestReviewerCandidate,
+  PullRequestReviewThread,
+  PullRequestViewerPermissions,
+} from "@t3tools/contracts/pullRequest";
 import type {
   ProviderChangeRequest,
   ProviderChangeRequestActivity,
@@ -24,7 +26,7 @@ import type {
   ProviderDiffSlice,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
-const Actor = Schema.Union([
+export const Actor = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("local"),
     actorId: Schema.String,
@@ -308,7 +310,7 @@ interface RepositoryOnHost {
   readonly host: string;
 }
 
-function toActor(actor: Actor, host: string): PullRequestActor | null {
+export function toActor(actor: Actor, host: string): PullRequestActor | null {
   if (actor.kind === "unavailable") return null;
   return {
     login: actor.kind === "local" ? actor.handle : actor.login,

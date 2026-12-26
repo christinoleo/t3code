@@ -1,4 +1,4 @@
-import type { IssueRelations, IssueRelationTarget } from "@t3tools/contracts";
+import type { IssueRelations, IssueRelationTarget } from "@t3tools/contracts/issue";
 import { useGT } from "gt-react";
 
 import { PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
@@ -45,30 +45,28 @@ export function IssueRelationsSection({
   const groups = [
     {
       name: "parent",
-      label: gt("Parent", { $context: "issue relation: the issue this one is part of" }),
+      label: gt({ context: "issue relation: the issue this one is part of" })`Parent`,
       targets: relations.parent ? [relations.parent] : [],
     },
     {
       name: "children",
-      label: gt("Children", { $context: "issue relation: issues that are part of this one" }),
+      label: gt({ context: "issue relation: issues that are part of this one" })`Children`,
       targets: relations.children,
     },
     {
       name: "blocked-by",
-      label: gt("Blocked by", { $context: "issue relation: issues that must finish first" }),
+      label: gt({ context: "issue relation: issues that must finish first" })`Blocked by`,
       targets: relations.blockedBy,
     },
     {
       name: "blocking",
-      label: gt("Blocking", { $context: "issue relation: issues waiting on this one" }),
+      label: gt({ context: "issue relation: issues waiting on this one" })`Blocking`,
       targets: relations.blocking,
     },
   ].filter((group) => group.targets.length > 0);
   if (groups.length === 0) return null;
   return (
-    <PullRequestSection
-      title={gt("Relations", { $context: "section title: links between issues" })}
-    >
+    <PullRequestSection title={gt({ context: "section title: links between issues" })`Relations`}>
       <div className="flex flex-col gap-2">
         {groups.map((group) => (
           <div key={group.name} className="flex flex-col gap-0.5">

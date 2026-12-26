@@ -1,18 +1,18 @@
 import {
   factoryProjectSettingsOf,
   factorySettingsPatch,
-  IssueTrackerKind,
-  OrchestratorMcpFailure,
-  ProjectId,
   TASK_TRACKER_KIND,
   type FactoryProjectSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 
 /**
@@ -23,7 +23,7 @@ export const configure = Effect.fn("FactorySettings.configure")(function* (
   projectId: ProjectId,
   patch: FactoryProjectSettingsPatch,
 ) {
-  const projects = yield* ProjectService.ProjectService;
+  const projects = yield* ProjectStore.ProjectStoreV2;
   const settings = yield* ServerSettingsService.ServerSettingsService;
   const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
   const project = yield* projects.getShell(projectId);

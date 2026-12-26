@@ -1,15 +1,15 @@
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import { ThreadTag, type ThreadFolderTagChange } from "@t3tools/contracts";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-
 import {
-  folderScopeKey,
-  folderTagOfScopeKey,
-  type SidebarProjectSnapshot,
-} from "../../sidebarProjectGrouping";
+  effectiveSnoozed,
+  type ThreadSnoozeShell,
+} from "@t3tools/client-runtime/state/thread-settled";
+import {
+  threadGroupIdOfScopeKey,
+  threadGroupScopeKey,
+} from "@t3tools/client-runtime/state/thread-list";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey } from "../../uiStateStore";
 import { orderItemsByPreferredIds, resolveSidebarFolderDot } from "../Sidebar.logic";
 
@@ -21,24 +21,25 @@ type RailGroup = Pick<
 >;
 
 type RailThread = Parameters<typeof resolveSidebarFolderDot>[0][number] &
+  ThreadSnoozeShell &
   Pick<
     EnvironmentThreadShell,
-    "environmentId" | "projectId" | "pinnedAt" | "settledOverride" | "snoozedUntil" | "tags"
+    "environmentId" | "projectId" | "pinnedAt" | "settledOverride" | "snoozedUntil" | "group"
   >;
 
 export type ProjectRailTile<TGroup extends RailGroup = SidebarProjectSnapshot> =
   | { readonly kind: "project"; readonly key: string; readonly group: TGroup }
-  | { readonly kind: "folder"; readonly key: string; readonly tag: string };
+  | { readonly kind: "thread-group"; readonly key: string; readonly threadGroup: ThreadGroup };
 
 /**
- * Project tiles in the manual project order, then a folder tile per tag, then
+ * Project tiles in the manual project order, then a tile per thread group, then
  * the rail's own order over both, so a tile stays where it was dragged whatever
  * the sidebar sort is. Tiles the rail order never saw keep their place after it.
  */
 export function buildProjectRailTiles<TGroup extends RailGroup>(input: {
   readonly groups: readonly TGroup[];
-  readonly threads: readonly Pick<RailThread, "tags">[];
-  /** A chosen folder keeps its tile while no thread carries its tag, so it can be unchosen. */
+  readonly threads: readonly Pick<RailThread, "group">[];
+  /** A chosen thread group keeps its tile while no thread is in it, so it can be unchosen. */
   readonly selectedKeys: readonly string[];
   readonly projectOrder: readonly string[];
   readonly railOrder: readonly string[];
@@ -52,19 +53,32 @@ export function buildProjectRailTiles<TGroup extends RailGroup>(input: {
       ...group.memberProjects.map((member) => legacyProjectCwdPreferenceKey(member.workspaceRoot)),
     ],
   }).map((group): ProjectRailTile<TGroup> => ({ kind: "project", key: group.projectKey, group }));
-  const tags = [
-    ...new Set([
-      ...input.threads.flatMap((thread) => thread.tags ?? []),
-      ...input.selectedKeys.flatMap((key) => folderTagOfScopeKey(key) ?? []),
-    ]),
-  ].toSorted((left, right) => left.localeCompare(right));
-  const folderTiles = tags.map((tag): ProjectRailTile<TGroup> => ({
-    kind: "folder",
-    key: folderScopeKey(tag),
-    tag,
-  }));
+  const threadGroups = new Map<string, ThreadGroup>();
+  for (const thread of input.threads) {
+    if (thread.group && !threadGroups.has(thread.group.id)) {
+      threadGroups.set(thread.group.id, thread.group);
+    }
+  }
+  const groupTiles = [...threadGroups.values()].map(
+    (threadGroup): Extract<ProjectRailTile, { kind: "thread-group" }> => ({
+      kind: "thread-group",
+      key: threadGroupScopeKey(threadGroup.id),
+      threadGroup,
+    }),
+  );
+  const shownKeys = new Set(groupTiles.map((tile) => tile.key));
+  for (const key of input.selectedKeys) {
+    const id = threadGroupIdOfScopeKey(key);
+    if (id === null || shownKeys.has(key)) continue;
+    groupTiles.push({ kind: "thread-group", key, threadGroup: { id, name: id } });
+  }
   return orderItemsByPreferredIds({
-    items: [...projectTiles, ...folderTiles],
+    items: [
+      ...projectTiles,
+      ...groupTiles.toSorted((left, right) =>
+        left.threadGroup.name.localeCompare(right.threadGroup.name),
+      ),
+    ],
     preferredIds: input.railOrder,
     getId: (tile) => tile.key,
   });
@@ -119,7 +133,7 @@ export interface ProjectRailTileState {
   readonly idle: boolean;
 }
 
-/** A project tile holds its untagged threads; a folder tile holds every thread with its tag. */
+/** A project tile holds every thread of its project; a thread group tile holds the group's threads. */
 export function resolveProjectRailTileStates(
   tiles: readonly ProjectRailTile<RailGroup>[],
   threads: readonly RailThread[],
@@ -140,12 +154,8 @@ export function resolveProjectRailTileStates(
     else threadsByTile.set(key, [thread]);
   };
   for (const thread of threads) {
-    const tags = thread.tags ?? [];
-    if (tags.length === 0) {
-      add(tileKeyByProject.get(`${thread.environmentId}:${thread.projectId}`), thread);
-    } else {
-      for (const tag of tags) add(folderScopeKey(tag), thread);
-    }
+    add(tileKeyByProject.get(`${thread.environmentId}:${thread.projectId}`), thread);
+    if (thread.group) add(threadGroupScopeKey(thread.group.id), thread);
   }
   const states = new Map<string, ProjectRailTileState>();
   for (const tile of tiles) {
@@ -161,174 +171,14 @@ export function resolveProjectRailTileStates(
   return states;
 }
 
-/**
- * The tag changes that rename folder `from` to `to`, or delete it when `to` is
- * null. A rename adds the new tag before removing the old one, so a thread that
- * fails halfway stays in a folder; renaming onto an existing folder merges into it.
- */
-export function folderEditPlan<TThread extends Pick<RailThread, "tags">>(
-  threads: readonly TThread[],
-  from: string,
-  to: string | null,
-): { readonly thread: TThread; readonly changes: ReadonlyArray<ThreadFolderTagChange> }[] {
-  if (from === to) return [];
-  return threads.flatMap((thread) => {
-    const tags = thread.tags ?? [];
-    if (!tags.includes(from)) return [];
-    const changes = [
-      ...(to === null || tags.includes(to) ? [] : [{ tag: to, tagged: true }]),
-      { tag: from, tagged: false },
-    ];
-    return [{ thread, changes }];
-  });
-}
-
-/**
- * A folder edit: one server rename per environment in `renameEnvironmentIds`, which also reaches
- * threads this client has not loaded, and per-thread tag changes for loaded threads elsewhere.
- */
-export function folderEditTargets<TThread extends Pick<RailThread, "tags" | "environmentId">>(
-  threads: readonly TThread[],
-  from: string,
-  to: string | null,
-  renameEnvironmentIds: ReadonlyArray<TThread["environmentId"]>,
-) {
-  if (from === to) return { environmentIds: [], plan: [] };
-  return {
-    environmentIds: renameEnvironmentIds,
-    plan: folderEditPlan(
-      threads.filter((thread) => !renameEnvironmentIds.includes(thread.environmentId)),
-      from,
-      to,
-    ),
-  };
-}
-
-/**
- * Rail order or scope keys with folder `from` renamed to `to` in place, or dropped when `to` is
- * null. A `from` that kept threads after a partial failure keeps its key, with `to` beside it.
- */
-export function railKeysAfterFolderEdit(
-  keys: readonly string[],
-  from: string,
-  to: string | null,
-  fromSurvives = false,
-): string[] {
-  const fromKey = folderScopeKey(from);
-  const toKey = to === null ? null : folderScopeKey(to);
-  const next: string[] = [];
-  const push = (key: string | null) => {
-    if (key !== null && !next.includes(key)) next.push(key);
-  };
-  for (const key of keys) {
-    if (key !== fromKey) push(key);
-    else if (!fromSurvives) push(toKey);
-    else {
-      push(key);
-      // A merge target keeps its own place.
-      if (toKey !== null && !keys.includes(toKey)) push(toKey);
-    }
-  }
-  return next;
-}
-
-export function railKeysAfterFolderUndo(
-  current: readonly string[],
-  afterDelete: readonly string[],
-  beforeDelete: readonly string[],
-): readonly string[] | null {
-  return arrayElementsEqual(current, afterDelete) && !arrayElementsEqual(afterDelete, beforeDelete)
-    ? beforeDelete
-    : null;
-}
-
-/** A failed server rename (`moved: null`) moved none of that environment's threads, loaded or not. */
-export function folderEditOutcome<TEnvironmentId>(
-  renames: ReadonlyArray<{ readonly environmentId: TEnvironmentId; readonly moved: number | null }>,
-  plan: ReadonlyArray<{ readonly environmentId: TEnvironmentId; readonly ok: boolean }>,
-) {
-  const failures: Array<{
-    environmentId: TEnvironmentId;
-    failed: number | null;
-    total: number | null;
-  }> = renames.flatMap(({ environmentId, moved }) =>
-    moved === null ? [{ environmentId, failed: null, total: null }] : [],
-  );
-  for (const environmentId of new Set(plan.map((entry) => entry.environmentId))) {
-    const entries = plan.filter((entry) => entry.environmentId === environmentId);
-    const failed = entries.filter((entry) => !entry.ok).length;
-    if (failed > 0) failures.push({ environmentId, failed, total: entries.length });
-  }
-  const movedCount =
-    renames.reduce((sum, { moved }) => sum + (moved ?? 0), 0) +
-    plan.filter((entry) => entry.ok).length;
-  return {
-    changed: failures.length === 0 || movedCount > 0,
-    fromSurvives: failures.length > 0,
-    failures,
-  };
-}
-
-/** What "Filter by" on a thread picks: its folder when tagged, else its project unless archived. */
+/** What "Filter by" on a thread picks: its thread group when it has one, else its project unless archived. */
 export function threadFilterTarget(
-  thread: { readonly tags?: ReadonlyArray<string> | undefined },
+  thread: { readonly group?: ThreadGroup | null | undefined },
   projectGroup: Pick<SidebarProjectSnapshot, "projectKey" | "displayName" | "archived"> | null,
-  scopeKeys: readonly string[] = [],
 ): { readonly key: string; readonly label: string } | null {
-  const tags = thread.tags ?? [];
-  const tag = tags.find((candidate) => scopeKeys.includes(folderScopeKey(candidate))) ?? tags[0];
-  if (tag !== undefined) return { key: folderScopeKey(tag), label: tag };
+  if (thread.group) {
+    return { key: threadGroupScopeKey(thread.group.id), label: thread.group.name };
+  }
   if (projectGroup === null || projectGroup.archived) return null;
   return { key: projectGroup.projectKey, label: projectGroup.displayName };
-}
-
-/** The folders a thread row names: its tags, less the folders the sidebar already shows. */
-export function threadRowFolders(
-  tags: ReadonlyArray<string> | undefined,
-  scopeKeys: readonly string[],
-): string[] {
-  return (tags ?? []).filter((tag) => !scopeKeys.includes(folderScopeKey(tag)));
-}
-
-const decodeThreadTag = Schema.decodeUnknownOption(ThreadTag);
-
-/**
- * A thread started while the sidebar shows exactly one folder, and nothing else, is born in it.
- * Stored tags are read leniently, so a folder the strict launch input would reject or trim is left
- * out rather than failing the launch or filing the thread under a different name.
- */
-export function newThreadCreateTags(scopeKeys: readonly string[]): {
-  readonly create: { readonly tags?: readonly [string] };
-  readonly unusableFolder: string | null;
-} {
-  const tag = scopeKeys.length === 1 ? folderTagOfScopeKey(scopeKeys[0]!) : null;
-  if (tag === null) return { create: {}, unusableFolder: null };
-  return Option.contains(decodeThreadTag(tag), tag)
-    ? { create: { tags: [tag] }, unusableFolder: null }
-    : { create: {}, unusableFolder: tag };
-}
-
-interface ProjectScopeMenuItem {
-  readonly value: string;
-  readonly label: string;
-}
-
-/** Appends the rail's folders, in rail order, so the filter lists every folder the rail shows. */
-export function projectScopeMenuItems(
-  projectItems: readonly ProjectScopeMenuItem[],
-  tiles: readonly ProjectRailTile<RailGroup>[],
-): ProjectScopeMenuItem[] {
-  const folders = tiles.flatMap((tile) =>
-    tile.kind === "folder" ? [{ value: tile.key, label: tile.tag }] : [],
-  );
-  return [...projectItems, ...folders];
-}
-
-export function selectedProjectScopeItem<TItem extends ProjectScopeMenuItem>(
-  items: readonly TItem[],
-  scopeKeys: readonly string[],
-): TItem | null {
-  if (scopeKeys.length > 1) return null;
-  const value = scopeKeys[0] ?? "all";
-  return items.find((item) => item.value === value) ?? null;
 }

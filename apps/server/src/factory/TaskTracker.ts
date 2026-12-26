@@ -7,9 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
   IssueTrackerKind,
-  ProjectId,
-  TASK_STATES,
-  TaskState,
   type IssueActor,
   type IssueCapabilities,
   type IssueComment,
@@ -18,8 +15,9 @@ import {
   type IssueRelationTarget,
   type IssueRelationsInput,
   type StandaloneIssueTrackerDescriptor,
-  TASK_TRACKER_KIND,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { TASK_STATES, TaskState, TASK_TRACKER_KIND } from "@t3tools/contracts/factory";
 import {
   IssueTrackerError,
   type IssueTarget,
@@ -29,7 +27,7 @@ import {
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   FactoryTasks,
   TASK_TRACKER_HOST,
@@ -155,7 +153,7 @@ const parseKey = (key: string) => (/^[1-9]\d*$/.test(key.trim()) ? Number(key.tr
 
 export const make = Effect.gen(function* () {
   const tasks = yield* FactoryTasks;
-  const projects = yield* ProjectService.ProjectService;
+  const projects = yield* ProjectStore.ProjectStoreV2;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
 

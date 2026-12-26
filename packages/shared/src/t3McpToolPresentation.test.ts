@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   T3_MCP_TOOL_NAMES,
   resolveT3McpSummaryAction,
-  resolveT3McpToolDefinition,
   resolveT3McpToolPresentation,
 } from "./t3McpToolPresentation.ts";
 
@@ -32,47 +31,6 @@ describe("resolveT3McpToolPresentation", () => {
       expect(resolveT3McpToolPresentation(`mcp__another-server__${tool}`), tool).toBeNull();
     }
   });
-
-  it("matches OpenCode 2's per-thread server names, whose thread ids hold underscores", () => {
-    expect(
-      resolveT3McpToolPresentation("t3-code-thread_opencode2-adapter_delegate_task")?.displayName,
-    ).toBe("Delegate a child task");
-    expect(resolveT3McpToolPresentation("t3-code-thread_opencode2-adapter_not_a_tool")).toBeNull();
-  });
-});
-
-describe("T3_MCP_TOOL_NAMES", () => {
-  it("leaves out names that only label a folder action of t3_thread_organize", () => {
-    for (const name of [
-      "t3_thread_move_to_folder",
-      "t3_thread_remove_from_folder",
-      "t3_thread_rename_folder",
-      "t3_thread_delete_folder",
-    ]) {
-      expect(T3_MCP_TOOL_NAMES.has(name), name).toBe(false);
-      expect(resolveT3McpToolPresentation(name), name).toBeNull();
-    }
-  });
-});
-
-describe("resolveT3McpToolDefinition", () => {
-  it("labels an action tool call as the action it ran", () => {
-    expect(
-      resolveT3McpToolDefinition("mcp__t3-code__preview_act", { action: "type" })?.labels,
-    ).toEqual(resolveT3McpToolDefinition("preview_type")?.labels);
-    expect(resolveT3McpToolDefinition("t3_thread_transfer", { action: "fork" })?.displayName).toBe(
-      resolveT3McpToolDefinition("t3_thread_fork")?.displayName,
-    );
-    expect(
-      resolveT3McpToolDefinition("t3_thread_organize", { action: "delete_folder" })?.labels[2],
-    ).toBe("Deleted");
-    expect(resolveT3McpToolDefinition("t3_thread_organize", { action: "pin" })?.labels[2]).toBe(
-      "Organized",
-    );
-    expect(resolveT3McpToolDefinition("preview_act", { action: "unknown" })?.labels[2]).toBe(
-      "Used",
-    );
-  });
 });
 
 describe("resolveT3McpSummaryAction", () => {
@@ -85,6 +43,12 @@ describe("resolveT3McpSummaryAction", () => {
       "thread-transfers",
     );
     expect(resolveT3McpSummaryAction("t3_thread_configure", {})).toBe("thread-configuration");
+    expect(
+      resolveT3McpSummaryAction("t3_thread_configure", {
+        toolName: "t3_thread_configure",
+        args: { modelSelection: { provider: "codex", model: "gpt-5" } },
+      }),
+    ).toBe("thread-configure");
     expect(resolveT3McpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",
     );

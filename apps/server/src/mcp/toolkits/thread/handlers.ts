@@ -1,14 +1,20 @@
+import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
+
 import {
   type CommandId,
   type RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
   type RunId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2Command,
-  folderIconsPatchAfterEdit,
-} from "@t3tools/contracts";
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2Command,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
@@ -25,19 +31,20 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import { OrchestratorV2Error } from "../../../orchestration-v2/Orchestrator.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
-import * as ServerSettings from "../../../serverSettings.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
-const isOrchestratorV2Error = Schema.is(OrchestratorV2Error);
+function cutQueuedText(text: string, limit: number) {
+  const kept = graphemePrefixByCodePoints(text, limit);
+  return { text: kept, truncated: kept.length < text.length };
+}
 
-function queueEntry(
+export function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
@@ -45,12 +52,7 @@ function queueEntry(
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  const characters = Array.from(message.text);
-  return {
-    queuedRunId: run.id,
-    text: characters.slice(0, limit).join(""),
-    truncated: characters.length > limit,
-  };
+  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -76,6 +78,55 @@ const topOfPinnedRunKey = Effect.fn("mcp.topOfPinnedRunKey")(function* (
   const pinnedKeys = index.flatMap((entry) => (entry.pinnedAt == null ? [] : [entry.pinOrderKey]));
   return topOfPinnedRunOrderKey(pinnedKeys) ?? undefined;
 });
+
+const decodeQuotedQuestionId = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+function unwrapQuotedQuestionId(key: string, questionIds: ReadonlySet<string>): string | undefined {
+  if (key.length < 2 || !key.startsWith('"') || !key.endsWith('"')) return undefined;
+  const parsed = decodeQuotedQuestionId(key);
+  if (Option.isSome(parsed) && questionIds.has(parsed.value)) {
+    return parsed.value;
+  }
+  const stripped = key.slice(1, -1);
+  return questionIds.has(stripped) ? stripped : undefined;
+}
+
+/**
+ * Some MCP tool-call harnesses (such as Antigravity/Gemini) wrap non-identifier object keys
+ * like `"0"` or full-sentence question IDs in literal double quotes (`"\"0\""`).
+ * When a key does not match a pending question ID directly, unwrap one pair of quotes if doing so
+ * unambiguously matches a question ID not already answered directly.
+ */
+export function normalizeAnswerKeys(
+  answers: ProviderUserInputAnswers,
+  questionIds: ReadonlySet<string>,
+): ProviderUserInputAnswers {
+  const remapped = new Map<string, string>();
+  const targetCounts = new Map<string, number>();
+
+  for (const key of Object.keys(answers)) {
+    if (questionIds.has(key)) continue;
+    const unwrapped = unwrapQuotedQuestionId(key, questionIds);
+    if (unwrapped === undefined || Object.hasOwn(answers, unwrapped)) continue;
+    remapped.set(key, unwrapped);
+    targetCounts.set(unwrapped, (targetCounts.get(unwrapped) ?? 0) + 1);
+  }
+
+  if (remapped.size === 0) return answers;
+
+  let changed = false;
+  const normalized = Object.fromEntries(
+    Object.entries(answers).map(([key, value]) => {
+      const target = remapped.get(key);
+      if (target !== undefined && targetCounts.get(target) === 1) {
+        changed = true;
+        return [target, value] as const;
+      }
+      return [key, value] as const;
+    }),
+  );
+  return changed ? normalized : answers;
+}
 
 const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
@@ -117,6 +168,21 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
+// The tool is hidden while the setting is off. A call that still arrives is refused here too.
+const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
+  Effect.flatMap((scope) =>
+    scope.threadGroups === true
+      ? Effect.void
+      : Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message:
+              "Thread groups is off on this machine. The user can turn it on in its Settings → Labs.",
+          }),
+        ),
+  ),
+);
+
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
@@ -144,14 +210,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           : {
               link: McpInvocationContext.threadLinkFor(scope, threadId),
             }),
-        lastRunStatus: task.lastRunStatus,
+        lastRunStatus:
+          task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+            ? "running"
+            : task.lastRunStatus,
+        ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
         lastRunError: task.lastRunError,
         runCount: task.runCount,
         nextRunAt: task.nextRunAt,
       };
     }),
   ),
-  t3_thread_search: McpToolAccess.reads((input) =>
+  t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -289,17 +359,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
         const answers = yield* required(input.answers, "answers");
-        const { threads, projection } = yield* readQuestion({
+        const answeredBy = McpInvocationContext.callerThread(
+          yield* McpInvocationContext.McpInvocationContext,
+        );
+        const { threads, projection, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
+        const questionIds = new Set(item.questions.map((question) => question.id));
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",
             threadId: projection.thread.id,
             commandId: yield* newCommandId(),
             requestId,
-            answers,
+            answers: normalizeAnswerKeys(answers, questionIds),
+            createdBy: "agent",
+            creationSource: "mcp",
+            ...(answeredBy === undefined ? {} : { answeredBy }),
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };
@@ -420,109 +497,81 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: McpToolAccess.either(
-    (input) => input.action === "rename_folder" || input.action === "delete_folder",
-    McpToolAccess.writesEnvironment((input) =>
-      Effect.gen(function* () {
-        const from = yield* required(input.folder, "folder");
-        const to = input.action === "delete_folder" ? null : yield* required(input.to, "to");
-        const { threads } = yield* readCaller();
-        const result = yield* threads
-          .renameThreadTag({ commandId: yield* newCommandId(), from, to })
-          .pipe(
-            Effect.mapError((error) => {
-              const folderFailure = () =>
-                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
-              return isOrchestratorV2Error(error.cause)
-                ? dispatchFailure(error.cause, folderFailure)
-                : folderFailure();
-            }),
-          );
-        const settings = yield* ServerSettings.ServerSettingsService;
-        // The rename already landed, so a failed icon move must not report it as failed.
-        yield* settings.getSettings.pipe(
-          Effect.flatMap(({ folderIcons }) => {
-            const folderIconsPatch = folderIconsPatchAfterEdit(folderIcons, from, to, {
-              kind: "one-environment",
-              moved: result.threadCount,
-            });
-            return folderIconsPatch === null
-              ? Effect.void
-              : settings.updateSettings({ folderIcons: folderIconsPatch });
-          }),
-          Effect.catch((cause) =>
-            Effect.logWarning("folder icon did not follow the folder edit", { from, to, cause }),
-          ),
-        );
-        return result;
-      }),
-    ),
-    writesThread((input) =>
-      Effect.gen(function* () {
-        const { threads, projection, caller } = yield* readThread(input.threadId);
-        if (input.action === "move_to_folder" || input.action === "remove_from_folder") {
-          const folder =
-            input.action === "remove_from_folder" ? null : yield* required(input.folder, "folder");
-          return yield* threads
-            .moveThreadToFolder({
-              commandId: yield* newCommandId(),
-              threadId: projection.thread.id,
-              folder,
-            })
-            .pipe(
-              Effect.mapError((error) => {
-                const moveFailure = () =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: error.message,
-                  });
-                return isOrchestratorV2Error(error.cause)
-                  ? dispatchFailure(error.cause, moveFailure)
-                  : moveFailure();
-              }),
-            );
+  t3_thread_organize: writesThread((input) =>
+    Effect.gen(function* () {
+      const { threads, projection, caller } = yield* readThread(input.threadId);
+      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      const byOwnAgent = caller?.id === projection.thread.id;
+      if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
+        return yield* threads
+          .closeThread({ ...common, action: input.action, byOwnAgent })
+          .pipe(Effect.mapError(dispatchFailure));
+      }
+      let command: OrchestrationV2Command;
+      switch (input.action) {
+        case "snooze":
+          command = {
+            ...common,
+            type: "thread.snooze",
+            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+          };
+          break;
+        case "unsnooze":
+        case "unsettle":
+          command = { ...common, type: `thread.${input.action}`, reason: "user" };
+          break;
+        case "mark_unread":
+          command = { ...common, type: "thread.mark-unread" };
+          break;
+        case "pin": {
+          // Always send a key, as the client does: the reducer ignores it for a
+          // thread that is already pinned, and a projection read before this
+          // command can be stale if an unpin commits in between.
+          const orderKey = yield* topOfPinnedRunKey(threads);
+          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
+          break;
         }
-        const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-        if (input.action === "settle") {
-          return yield* threads
-            .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
-            .pipe(Effect.mapError(dispatchFailure));
-        }
-        let command: OrchestrationV2Command;
-        switch (input.action) {
-          case "snooze":
-            if (input.snoozedUntil === undefined) {
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: "snooze requires snoozedUntil.",
-              });
-            }
-            command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
-            break;
-          case "unsnooze":
-          case "unsettle":
-            command = { ...common, type: `thread.${input.action}`, reason: "user" };
-            break;
-          case "mark_unread":
-            command = { ...common, type: "thread.mark-unread" };
-            break;
-          case "pin": {
-            // Always send a key, as the client does: the reducer ignores it for a
-            // thread that is already pinned, and a projection read before this
-            // command can be stale if an unpin commits in between.
-            const orderKey = yield* topOfPinnedRunKey(threads);
-            command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-            break;
-          }
-          case "rename_folder":
-          case "delete_folder":
-            return yield* Effect.die("unreachable");
-          default:
-            command = { ...common, type: `thread.${input.action}` };
-        }
-        const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-        return { sequence: result.sequence };
-      }),
-    ),
+        default:
+          command = { ...common, type: `thread.${input.action}` };
+      }
+      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
+  ),
+  t3_thread_group: writesThread((input) =>
+    Effect.gen(function* () {
+      yield* threadGroupsOn;
+      const { threads, projection } = yield* readThread(input.threadId);
+      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      const current = projection.thread.group ?? null;
+      if (input.action === "group" && !input.group) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "group requires `group` with an id and name.",
+        });
+      }
+      // Repeating a call, or renaming the thread's own group, is safe. Moving is the user's call.
+      if (input.action === "group" && current !== null && current.id !== input.group?.id) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
+        });
+      }
+      const icon =
+        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
+      const result = yield* threads
+        .dispatch(
+          input.action === "group" && input.group
+            ? {
+                ...common,
+                type: "thread.group.set",
+                group: { ...input.group, ...(icon ? { icon } : {}) },
+                expectedGroup: current,
+              }
+            : { ...common, type: "thread.group.set", group: null },
+        )
+        .pipe(Effect.mapError(dispatchFailure));
+      return { sequence: result.sequence };
+    }),
   ),
 });

@@ -1,25 +1,26 @@
-import type {
-  EnvironmentId,
-  ScopedProjectRef,
-  SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   isPickableProjectMember,
+  pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { msg } from "gt-react";
+import { selectProjectWithProvider } from "@t3tools/client-runtime/state/new-thread-project";
+import { isThreadGroupScopeKey } from "@t3tools/client-runtime/state/thread-list";
+import { msg, mSource, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 import type { Project } from "./types";
 
-export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string> = {
-  repository: msg("Group by repository", { $context: "sidebar project grouping mode" }),
-  repository_path: msg("Group by repository path", { $context: "sidebar project grouping mode" }),
-  separate: msg("Keep separate", { $context: "sidebar project grouping mode" }),
+export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string | Msg> = {
+  repository: msg({ context: "sidebar project grouping mode" })`Group by repository`,
+  repository_path: msg({ context: "sidebar project grouping mode" })`Group by repository path`,
+  separate: msg({ context: "sidebar project grouping mode" })`Keep separate`,
 };
 
 export function withProjectGroupingOverride(
@@ -94,17 +95,6 @@ export function getSidebarProjectSettingsKey(
   );
 }
 
-const FOLDER_SCOPE_KEY_PREFIX = "tag:";
-
-/** A sidebar scope key for a folder, which is a thread tag. */
-export function folderScopeKey(tag: string): string {
-  return `${FOLDER_SCOPE_KEY_PREFIX}${tag}`;
-}
-
-export function folderTagOfScopeKey(key: string): string | null {
-  return key.startsWith(FOLDER_SCOPE_KEY_PREFIX) ? key.slice(FOLDER_SCOPE_KEY_PREFIX.length) : null;
-}
-
 export function resolveSidebarProjectScopeKey(input: {
   readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
   readonly key: string | null;
@@ -112,8 +102,8 @@ export function resolveSidebarProjectScopeKey(input: {
   readonly canClearMissingScope?: boolean;
 }): string | null {
   if (input.key === null) return null;
-  // Folder keys name a tag, not a project; the caller decides whether that tag still exists.
-  if (folderTagOfScopeKey(input.key) !== null) return input.key;
+  // A thread group's key names no project; the rail keeps its tile while it is chosen.
+  if (isThreadGroupScopeKey(input.key)) return input.key;
   const group =
     input.groups.find((candidate) => candidate.projectKey === input.key) ??
     input.groups.find(
@@ -136,21 +126,76 @@ export function resolveSidebarProjectScopeKeys(input: {
   ];
 }
 
-/** The scope the sidebar shows: stored keys, less missing and archived projects. */
-export function shownSidebarProjectScopeKeys(
-  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
-): string[] {
-  const archived = new Set(
-    input.groups.filter((group) => group.archived).map((group) => group.projectKey),
+export function filterSidebarProjectScopeKeysByEnvironment(input: {
+  readonly groups: readonly SidebarProjectSnapshot[];
+  readonly environmentIds: readonly EnvironmentId[];
+  readonly keys: readonly string[];
+  readonly settings: ProjectGroupingSettings;
+  readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
+}): readonly string[] {
+  if (input.environmentIds.every((id) => input.excludedEnvironmentIds.has(id))) return input.keys;
+  // Only an explicit deselection drops a project. Already hidden and unloaded groups keep their keys.
+  const hidden = new Set(
+    input.groups
+      .filter((group) =>
+        group.memberProjectRefs.every((ref) => input.excludedEnvironmentIds.has(ref.environmentId)),
+      )
+      .map((group) => group.projectKey),
   );
-  return resolveSidebarProjectScopeKeys(input).filter((key) => !archived.has(key));
+  return input.keys.filter(
+    (key) => !hidden.has(resolveSidebarProjectScopeKey({ ...input, key }) ?? key),
+  );
 }
+
+export function resolveSidebarProjectScope(
+  input: Parameters<typeof resolveSidebarProjectScopeKeys>[0],
+) {
+  const projectScopeKeys = resolveSidebarProjectScopeKeys(input).filter(
+    (key) => !input.groups.some((group) => group.projectKey === key && group.archived),
+  );
+  const projectGroups =
+    projectScopeKeys.length === 0
+      ? []
+      : pickableProjectGroups(input.groups).filter((group) =>
+          projectScopeKeys.includes(group.projectKey),
+        );
+  const threadGroupKeys = projectScopeKeys.filter(isThreadGroupScopeKey);
+  const scopedProjectKeys =
+    projectGroups.length === 0 && threadGroupKeys.length === 0
+      ? null
+      : new Set([
+          ...projectGroups.flatMap((group) =>
+            group.memberProjectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`),
+          ),
+          ...threadGroupKeys,
+        ]);
+  return { projectScopeKeys, projectGroups, scopedProjectKeys };
+}
+
+// Browser history, thread menus and pull-request actions can all ask for the same
+// grouping. Keep only the latest settings per immutable project snapshot.
+const projectKeyMaps = new WeakMap<
+  ReadonlyArray<Project>,
+  ProjectGroupingSettings & {
+    readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly mapping: ReadonlyMap<string, string>;
+  }
+>();
 
 export function buildPhysicalToLogicalProjectKeyMap(input: {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;
   primaryEnvironmentId: EnvironmentId | null;
-}): Map<string, string> {
+}): ReadonlyMap<string, string> {
+  const cached = projectKeyMaps.get(input.projects);
+  if (
+    cached &&
+    cached.primaryEnvironmentId === input.primaryEnvironmentId &&
+    cached.sidebarProjectGroupingMode === input.settings.sidebarProjectGroupingMode &&
+    cached.sidebarProjectGroupingOverrides === input.settings.sidebarProjectGroupingOverrides
+  ) {
+    return cached.mapping;
+  }
   const mapping = new Map<string, string>();
   const groups = buildProjectGroups({
     projects: input.projects,
@@ -162,6 +207,12 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
       mapping.set(member.physicalProjectKey, group.key);
     }
   }
+  projectKeyMaps.set(input.projects, {
+    sidebarProjectGroupingMode: input.settings.sidebarProjectGroupingMode,
+    sidebarProjectGroupingOverrides: input.settings.sidebarProjectGroupingOverrides,
+    primaryEnvironmentId: input.primaryEnvironmentId,
+    mapping,
+  });
   return mapping;
 }
 
@@ -169,17 +220,21 @@ export function buildSidebarProjectSnapshots(
   input: {
     projects: ReadonlyArray<Project>;
     settings: ProjectGroupingSettings;
+    excludedEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
     groupScratchProjects?: boolean;
     primaryEnvironmentId: EnvironmentId | null;
     resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
     isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
     isWslEnvironment?: (environmentId: EnvironmentId) => boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SidebarProjectSnapshot[] {
+  const excluded = input.excludedEnvironmentIds;
   return buildProjectGroups(
     {
-      projects: input.projects,
+      projects: excluded?.size
+        ? input.projects.filter((project) => !excluded.has(project.environmentId))
+        : input.projects,
       groupScratchProjects: input.groupScratchProjects ?? false,
       settings: input.settings,
       preferredEnvironmentId: input.primaryEnvironmentId,
@@ -243,6 +298,8 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  /** Moves an entry off a machine that has no provider when another of its machines has one. */
+  hasReadyProvider?: (project: SidebarProjectGroupMember) => boolean | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
@@ -264,13 +321,16 @@ export function buildSidebarProjectPickerEntries(input: {
           members.filter((project) => project.environmentId === preferredProjectRef.environmentId),
         ))
       : null;
-    const targetProject =
+    const defaultProject =
       preferredProject ??
       members.find(
         (project) => project.environmentId === group.environmentId && project.id === group.id,
       ) ??
       members[0];
-    if (!targetProject) return [];
+    if (!defaultProject) return [];
+    const targetProject = input.hasReadyProvider
+      ? selectProjectWithProvider(defaultProject, members, input.hasReadyProvider)
+      : defaultProject;
 
     return [{ group, targetProject, isPreferred }];
   });

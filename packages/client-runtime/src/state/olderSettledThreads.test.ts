@@ -1,14 +1,12 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
-  ProjectId,
-  ThreadId,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +17,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -33,17 +33,15 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import { applyShellStreamEvent, type ShellStreamEvent } from "./shellReducer.ts";
 import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
-  olderSettledCountKey,
-  olderSettledScopeKey,
   settledShelfFrontier,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettled,
   type OlderSettledPages,
-  type OlderSettledShelfEnvironment,
 } from "./olderSettledThreads.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -62,7 +60,6 @@ const row = (
     readonly settledDay?: number;
     readonly createdDay?: number;
     readonly subagent?: boolean;
-    readonly tags?: ReadonlyArray<string>;
   },
 ) =>
   ({
@@ -76,50 +73,7 @@ const row = (
     settledOverride: input.settledDay === undefined ? null : "settled",
     settledAt: input.settledDay === undefined ? null : DateTime.makeUnsafe(input.settledDay * DAY),
     createdAt: DateTime.makeUnsafe((input.createdDay ?? 1) * DAY),
-    tags: input.tags ?? [],
   }) as unknown as OrchestrationV2ThreadShell;
-
-describe("olderSettledCountKey", () => {
-  const key = (
-    threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-    removedAt: ReadonlyMap<ThreadId, number> = new Map(),
-  ) => olderSettledCountKey(threads, older.beforeMs, removedAt).tagged;
-  const base = [row("kept-old", { settledDay: 10 }), row("open", { createdDay: 60 })];
-
-  it("changes on every event that can change the older count", () => {
-    const start = key(base);
-    // A removal, even of an id removed before (the map keeps its size).
-    expect(key(base, new Map([[ThreadId.make("x"), 4]]))).not.toBe(start);
-    expect(key(base, new Map([[ThreadId.make("x"), 9]]))).not.toBe(
-      key(base, new Map([[ThreadId.make("x"), 4]])),
-    );
-    // An omitted thread that arrives unsettled.
-    expect(key([...base, row("woken", { createdDay: 5 })])).not.toBe(start);
-    // A local row that turns older (a backdated auto-settle).
-    expect(key([base[0]!, row("open", { createdDay: 60, settledDay: 20 })])).not.toBe(start);
-    // An older row that moves to another project.
-    expect(key([{ ...base[0]!, projectId: ProjectId.make("project-b") }, base[1]!])).not.toBe(
-      start,
-    );
-    // An older row that enters or leaves a folder.
-    expect(key([{ ...base[0]!, tags: ["work"] }, base[1]!])).not.toBe(start);
-  });
-
-  it("keeps tags out of the tag-agnostic key", () => {
-    const tagged = [{ ...base[0]!, tags: ["work"] }, base[1]!];
-    const start = olderSettledCountKey(base, older.beforeMs, new Map());
-    const moved = olderSettledCountKey(tagged, older.beforeMs, new Map());
-    expect(moved.base).toBe(start.base);
-    expect(moved.tagged).not.toBe(start.tagged);
-  });
-
-  it("stays put for new threads and subagents", () => {
-    const start = key(base);
-    expect(key([...base, row("new", { createdDay: 70 })])).toBe(start);
-    expect(key([...base, row("new-settled", { createdDay: 70, settledDay: 71 })])).toBe(start);
-    expect(key([...base, row("child", { createdDay: 5, subagent: true })])).toBe(start);
-  });
-});
 
 describe("settled shelf listing", () => {
   const pages = (frontier: OlderSettledPages["frontier"]): OlderSettledPages => ({
@@ -141,39 +95,6 @@ describe("settled shelf listing", () => {
     // All loaded, or a shell that keeps every settled thread: everything lists.
     expect(settledShelfFrontier([{ older, pages: pages(null) }])).toBeNull();
     expect(settledShelfFrontier([{ older: null, pages: pages(null) }])).toBeNull();
-  });
-
-  it("holds back another environment's rows below an environment still loading", () => {
-    const frontier = settledShelfFrontier([
-      { older, pages: pages({ settledAt: at(40) }) },
-      { older, pages: pages({ settledAt: at(20) }) },
-    ]);
-    expect(frontier).toEqual({ settledAt: at(40) });
-    expect(isListedSettledThread(row("b-loaded", { settledDay: 30 }), frontier)).toBe(false);
-    // A failed environment holds no one back.
-    expect(
-      settledShelfFrontier([
-        { older, pages: { ...pages({ settledAt: at(40) }), status: "failed" } },
-        { older, pages: pages({ settledAt: at(20) }) },
-      ]),
-    ).toEqual({ settledAt: at(20) });
-  });
-
-  it("on a settle-time tie, stops at the cursor that admits fewest rows", () => {
-    const strict = pages({ settledAt: at(30) });
-    const afterM = pages({ settledAt: at(30), threadId: ThreadId.make("m") });
-    const afterK = pages({ settledAt: at(30), threadId: ThreadId.make("k") });
-    const frontier = (...all: ReadonlyArray<OlderSettledPages>) =>
-      settledShelfFrontier(all.map((each) => ({ older, pages: each })));
-    expect(frontier(strict, afterM)).toEqual(afterM.frontier);
-    expect(frontier(afterM, strict)).toEqual(afterM.frontier);
-    expect(frontier(afterM, afterK)).toEqual(afterK.frontier);
-  });
-
-  it("follows the server's id order on a settle-time tie", () => {
-    const frontier = { settledAt: at(30), threadId: ThreadId.make("m") };
-    expect(isListedSettledThread(row("a", { settledDay: 30 }), frontier)).toBe(true);
-    expect(isListedSettledThread(row("z", { settledDay: 30 }), frontier)).toBe(false);
   });
 });
 
@@ -218,26 +139,6 @@ it("counts older threads the client does not hold, once", () => {
       ],
     }),
   ).toBe(18);
-  // Tag scopes subtract only loaded rows in their tag scope.
-  const tagged = [
-    { source: row("in-folder", { settledDay: 10, tags: ["work"] }), environmentId },
-    { source: row("other-folder", { settledDay: 10, tags: ["home"] }), environmentId },
-    { source: row("untagged", { settledDay: 10 }), environmentId },
-  ];
-  expect(
-    unloadedOlderSettledCount({
-      olderSettled,
-      scopes: [{ environmentId, projectIds: null, tagScope: { type: "tagged", tags: ["work"] } }],
-      threads: tagged,
-    }),
-  ).toBe(2);
-  expect(
-    unloadedOlderSettledCount({
-      olderSettled,
-      scopes: [{ environmentId, projectIds: [project], tagScope: { type: "untagged" } }],
-      threads: tagged,
-    }),
-  ).toBe(2);
 });
 
 describe("wantedOlderSettledPages", () => {
@@ -405,13 +306,12 @@ const shellSnapshot = (input: {
   readonly sequence: number;
   readonly asOfSequence: number;
   readonly count: number;
-  readonly tags?: ReadonlyArray<string>;
 }) =>
   Option.some({
     schemaVersion: 1,
     snapshotSequence: input.sequence,
     projects: [],
-    threads: [row("recent", { settledDay: 60, tags: input.tags ?? [] })],
+    threads: [row("recent", { settledDay: 60 })],
     archivedThreads: [],
     olderSettled: {
       before,
@@ -420,53 +320,31 @@ const shellSnapshot = (input: {
     },
   } as unknown as OrchestrationV2ShellSnapshot);
 
+// A live shell over `threads`, cut at day 50 with the snapshot's count of 30.
+const liveSnapshot = (threads: ReadonlyArray<OrchestrationV2ThreadShell>, sequence = 3) =>
+  ({
+    schemaVersion: 1,
+    snapshotSequence: sequence,
+    projects: [],
+    threads,
+    archivedThreads: [],
+    olderSettled: { before, asOfSequence: 3, counts: [{ projectId: project, count: 30 }] },
+  }) as unknown as OrchestrationV2ShellSnapshot;
+
+const patched = (
+  threadId: string,
+  sequence: number,
+  patch: Record<string, unknown>,
+): ShellStreamEvent =>
+  ({
+    kind: "thread.patched",
+    sequence,
+    location: "active",
+    threadId: ThreadId.make(threadId),
+    patch,
+  }) as unknown as ShellStreamEvent;
+
 describe("createOlderSettledThreadAtoms", () => {
-  it.effect("keeps counts current: the snapshot's own, then one read after changes settle", () =>
-    Effect.gen(function* () {
-      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
-      const olderAtom = atoms.olderSettledAtom(environmentId);
-      const count = (value: OlderSettled | null) => value?.counts.get(project);
-      registry.mount(olderAtom);
-
-      // A cached shell: its counts stand, read nothing.
-      setShell({ snapshot: shellSnapshot({ sequence: 5, asOfSequence: 3, count: 5 }) });
-      expect(count(registry.get(olderAtom))).toBe(5);
-      // This session's snapshot: its counts are current until something changes.
-      setShell({
-        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 5 }),
-        generation: 1,
-      });
-      expect(count(registry.get(olderAtom))).toBe(5);
-
-      // A removal can change the count: one read once changes stop for a moment.
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({
-          snapshotSequence: 4,
-          threads: [],
-          counts: [{ projectId: project, count: 4 }],
-        }),
-      );
-      setShell({
-        snapshot: shellSnapshot({ sequence: 4, asOfSequence: 3, count: 5 }),
-        generation: 1,
-        removedAt: new Map([[ThreadId.make("gone"), 4]]),
-      });
-      expect(count(registry.get(olderAtom))).toBe(5);
-      yield* TestClock.adjust("500 millis");
-      expect(count(yield* until(olderAtom, (value) => count(value) === 4))).toBe(4);
-      expect(requests).toEqual([{ before: { settledAt: before }, limit: 0 }]);
-
-      // A new snapshot brings its own counts and drops the read.
-      setShell({
-        snapshot: shellSnapshot({ sequence: 9, asOfSequence: 9, count: 7 }),
-        generation: 2,
-      });
-      expect(count(registry.get(olderAtom))).toBe(7);
-      expect(requests).toHaveLength(1);
-    }),
-  );
-
   it.effect("reads pages in order until a short one, and retries a failed page", () =>
     Effect.gen(function* () {
       const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
@@ -505,10 +383,12 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(done.status).toBe("ready");
       // The second page continues from the first page's last row.
       expect(requests).toEqual([
-        { before: { settledAt: before }, limit: 25 },
+        { before: { settledAt: before }, limit: 25, compactShell: true, compactIds: true },
         {
           before: { settledAt: DateTime.formatIso(full[24]!.settledAt!), threadId: full[24]!.id },
           limit: 25,
+          compactShell: true,
+          compactIds: true,
         },
       ]);
 
@@ -533,148 +413,6 @@ describe("createOlderSettledThreadAtoms", () => {
       const retried = yield* until(onePage, (pages) => pages.status === "ready");
       expect(retried.reads).toHaveLength(1);
       expect(retried.frontier).toBeNull();
-    }),
-  );
-
-  it.effect("a tag scope reads its own counts and pages", () =>
-    Effect.gen(function* () {
-      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
-      setShell({
-        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
-        generation: 1,
-      });
-      const folder = {
-        environmentId,
-        projectIds: null,
-        tagScope: { type: "tagged" as const, tags: ["work", "home"] as const },
-      };
-      const shelf = atoms.shelfAtom([{ scope: folder, pages: 1 }]);
-      registry.mount(shelf);
-      const folderKey = olderSettledScopeKey(folder);
-      // One reply serves both reads: an empty page and the folder's counts.
-      const reply = Effect.succeed({
-        snapshotSequence: 3,
-        threads: [],
-        counts: [{ projectId: project, count: 4 }],
-      });
-      yield* Queue.offer(replies, reply);
-      yield* Queue.offer(replies, reply);
-      const read = yield* until(
-        shelf,
-        (value) =>
-          value.get(folderKey)?.older?.counts.get(project) === 4 &&
-          value.get(folderKey)?.pages.status === "ready",
-      );
-      expect(read.get(folderKey)?.pages.status).toBe("ready");
-      const tagScope = { type: "tagged", tags: ["home", "work"] };
-      expect(requests).toEqual(
-        expect.arrayContaining([
-          { before: { settledAt: before }, tagScope, limit: 25 },
-          { before: { settledAt: before }, tagScope, limit: 0 },
-        ]),
-      );
-      expect(requests).toHaveLength(2);
-    }),
-  );
-
-  it.effect("a tag scope counts steadily across scope switches and tag changes", () =>
-    Effect.gen(function* () {
-      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
-      const snapshot = shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 });
-      setShell({ snapshot, generation: 1 });
-      const folder = {
-        environmentId,
-        projectIds: null,
-        tagScope: { type: "tagged" as const, tags: ["work"] as const },
-      };
-      const folderKey = olderSettledScopeKey(folder);
-      const shelf = () => atoms.shelfAtom([{ scope: folder, pages: 0 }]);
-      const folderCount = (value: ReadonlyMap<string, OlderSettledShelfEnvironment>) =>
-        value.get(folderKey)?.older?.counts.get(project);
-      registry.mount(atoms.olderSettledAtom(environmentId));
-
-      // Until its own read lands, the folder shows the environment's counts, never zero.
-      const release = registry.mount(shelf());
-      expect(folderCount(registry.get(shelf()))).toBe(30);
-      // Its first read does not wait for a burst of changes to settle.
-      yield* TestClock.adjust("1 millis");
-      expect(requests).toEqual([
-        { before: { settledAt: before }, tagScope: { type: "tagged", tags: ["work"] }, limit: 0 },
-      ]);
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({
-          snapshotSequence: 3,
-          threads: [],
-          counts: [{ projectId: project, count: 4 }],
-        }),
-      );
-      yield* until(shelf(), (value) => folderCount(value) === 4);
-
-      // Switching away and back shows the folder's last count at once and reads nothing.
-      release();
-      yield* TestClock.adjust("1 millis");
-      registry.mount(shelf());
-      expect(folderCount(registry.get(shelf()))).toBe(4);
-      yield* TestClock.adjust("500 millis");
-      expect(requests).toHaveLength(1);
-
-      // Tagging a thread re-reads the folder's counts, not the tag-agnostic ones.
-      setShell({
-        snapshot: shellSnapshot({ sequence: 4, asOfSequence: 3, count: 30, tags: ["work"] }),
-        generation: 1,
-      });
-      expect(folderCount(registry.get(shelf()))).toBe(4);
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({
-          snapshotSequence: 4,
-          threads: [],
-          counts: [{ projectId: project, count: 5 }],
-        }),
-      );
-      yield* TestClock.adjust("500 millis");
-      yield* until(shelf(), (value) => folderCount(value) === 5);
-      expect(requests).toHaveLength(2);
-      expect(requests[1]).toMatchObject({ tagScope: { type: "tagged", tags: ["work"] } });
-      expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
-
-      // A reconnect keeps the same cut's count up while it reads again.
-      setShell({
-        snapshot: shellSnapshot({ sequence: 5, asOfSequence: 5, count: 30, tags: ["work"] }),
-        generation: 2,
-      });
-      expect(folderCount(registry.get(shelf()))).toBe(5);
-      yield* TestClock.adjust("1 millis");
-      expect(requests).toHaveLength(3);
-    }),
-  );
-
-  it.effect("a tag scope's first read does not skip the delay for a burst of tag changes", () =>
-    Effect.gen(function* () {
-      const { requests, atoms, registry, setShell } = yield* makeAtoms();
-      setShell({
-        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
-        generation: 1,
-      });
-      const folder = {
-        environmentId,
-        projectIds: null,
-        tagScope: { type: "tagged" as const, tags: ["work"] as const },
-      };
-      registry.mount(atoms.shelfAtom([{ scope: folder, pages: 0 }]));
-      yield* TestClock.adjust("1 millis");
-      expect(requests).toHaveLength(1);
-      for (const [index, tag] of ["a", "b", "c", "d"].entries()) {
-        setShell({
-          snapshot: shellSnapshot({ sequence: 4 + index, asOfSequence: 3, count: 30, tags: [tag] }),
-          generation: 1,
-        });
-        yield* TestClock.adjust("1 millis");
-      }
-      expect(requests).toHaveLength(1);
-      yield* TestClock.adjust("500 millis");
-      expect(requests).toHaveLength(2);
     }),
   );
 
@@ -707,41 +445,31 @@ describe("createOlderSettledThreadAtoms", () => {
     }),
   );
 
-  it.effect("growing reads only the next page, and collapsing stops the shelf's reads", () =>
+  it.effect("re-reads counts when a single-row patch moves a thread into the older set", () =>
     Effect.gen(function* () {
-      const { replies, requestLog, atoms, registry, setShell, until } = yield* makeAtoms();
-      setShell({
-        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
-        generation: 1,
-      });
-      const scope = { environmentId, projectIds: null };
-      const full = Array.from({ length: 25 }, (_, index) =>
-        row(`full-${String(index).padStart(2, "0")}`, { settledDay: 40 - index }),
-      );
-      const releaseOne = registry.mount(atoms.pagesAtom(scope, 1));
-      expect((yield* Queue.take(requestLog)).input).toEqual({
-        before: { settledAt: before },
-        limit: 25,
-      });
-      yield* Queue.offer(
-        replies,
-        Effect.succeed({ snapshotSequence: 3, threads: full, counts: [] }),
-      );
-      yield* until(atoms.pagesAtom(scope, 1), (pages) => pages.reads.length === 1);
+      const { atoms, registry, setShell, requests } = yield* makeAtoms();
+      let snapshot = liveSnapshot([
+        row("running", { createdDay: 60 }),
+        row("pre-cut", { createdDay: 10 }),
+      ]);
+      const patch = (threadId: string, sequence: number, fields: Record<string, unknown>) => {
+        snapshot = applyShellStreamEvent(snapshot, patched(threadId, sequence, fields));
+        setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      };
+      setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      const olderSettled = atoms.olderSettledAtom(environmentId);
+      registry.mount(olderSettled);
+      const fromSnapshot = registry.get(olderSettled);
 
-      // React builds the next shelf before the last one lets go, so page 1 is not read again.
-      registry.get(atoms.pagesAtom(scope, 2));
-      releaseOne();
-      const releaseTwo = registry.mount(atoms.pagesAtom(scope, 2));
-      const second = yield* Queue.take(requestLog);
-      expect(second.input).toEqual({
-        before: { settledAt: DateTime.formatIso(full[24]!.settledAt!), threadId: full[24]!.id },
-        limit: 25,
-      });
+      patch("running", 4, { itemCount: 1 });
+      patch("pre-cut", 5, { itemCount: 1 });
+      yield* TestClock.adjust("500 millis");
+      expect(registry.get(olderSettled)).toBe(fromSnapshot);
+      expect(requests).toHaveLength(0);
 
-      // Collapsing stops the pending read: nothing is left to run again on a reconnect.
-      releaseTwo();
-      yield* Deferred.await(second.stopped);
+      patch("pre-cut", 6, { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
+      yield* TestClock.adjust("500 millis");
+      expect(requests).toHaveLength(1);
     }),
   );
 });

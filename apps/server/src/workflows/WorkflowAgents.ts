@@ -1,9 +1,9 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@t3tools/contracts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; a sync hash keeps agentMessageId a plain function.
+import * as NodeCrypto from "node:crypto";
+
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -16,6 +16,7 @@ export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()
   "WorkflowAgentError",
   {
     reason: Schema.String,
+    final: Schema.optional(Schema.Boolean),
     /** The step asks for something only a person can set up, so trying again cannot help. */
     misconfigured: Schema.optional(Schema.Boolean),
   },
@@ -56,20 +57,18 @@ export type AgentTurn = typeof AgentTurn.Type;
 export const AgentResult = Schema.Struct({
   /**
    * How the turn ended. `stopped` is someone ending it on purpose, which is not a reason to try
-   * again; `failed` is the turn dying underneath the agent.
+   * again; `failed` is the turn dying underneath the agent. `unreadable` means the turn failed
+   * but its cause could not be read.
    */
-  ending: Schema.Literals(["completed", "failed", "stopped"]),
+  ending: Schema.Literals(["completed", "failed", "stopped", "unreadable"]),
   detail: Schema.String,
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /** The turn failed on a provider usage limit, which a try at once only meets again. */
+  usageLimited: Schema.optional(Schema.Boolean),
 });
 export type AgentResult = typeof AgentResult.Type;
-
-export interface PersonWait {
-  readonly open: boolean;
-  readonly waitedMs: number;
-}
 
 /** What a continued thread says to options that only shape a new one. */
 export const launchOnContinue = new WorkflowAgentError({
@@ -82,6 +81,13 @@ export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
 
 /** Where agent steps run. The server implements it with threads; tests stand in for it. */
+/**
+ * Thread, message and command ids all derive from the step's key, so a start that is asked for
+ * again after a crash finds the turn it already started.
+ */
+export const agentMessageId = (key: string) =>
+  `workflow:${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
+
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
@@ -102,11 +108,6 @@ export class WorkflowAgents extends Context.Service<
       readonly thread: string | undefined;
       /** An issue the thread is about, which it is linked to. */
       readonly issue?: IssueAddress | undefined;
-      /**
-       * A chat on this server the new thread works for, as its delegated task: it shows under
-       * that chat, and its questions wake it. Ignored when the chat is gone or in another project.
-       */
-      readonly parent?: string | undefined;
       /** How a new thread starts. Refused with `thread`, which keeps how it started. */
       readonly launch?: AgentLaunch | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
@@ -121,37 +122,17 @@ export class WorkflowAgents extends Context.Service<
       options?: { readonly quiet?: Duration.Duration | undefined },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
     /**
-     * How long the thread has waited on a person since `sinceMillis`, for its questions and
-     * approvals, and whether one is open now. A step's time limit leaves that time out. Without
-     * it, a step's time runs on while a person has not answered.
-     */
-    readonly personWait?: (
-      thread: { readonly threadId: string; readonly environment?: string | undefined },
-      sinceMillis: number,
-    ) => Effect.Effect<PersonWait, WorkflowAgentError>;
-    /**
-     * Settle the thread once its run has ended, however it ended. Fails while its turn is still
-     * stopping, so the engine tries again; `attempt` names this try, never reused after a refusal.
-     * A thread someone has pinned, or taken further than `turnId`, the run's last turn on it, is
-     * theirs now and is left alone.
-     */
-    readonly settle?: (
-      thread: {
-        readonly threadId: string;
-        readonly environment?: string | undefined;
-        readonly turnId?: string | undefined;
-      },
-      attempt: string,
-    ) => Effect.Effect<void, WorkflowAgentError>;
-    /**
      * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
      * to stop: the turn had already ended.
      */
-    readonly interrupt: (thread: {
-      readonly threadId: string;
-      readonly environment?: string | undefined;
-      /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
-      readonly turnId?: string | undefined;
-    }) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
+    readonly interrupt: (
+      thread: {
+        readonly threadId: string;
+        readonly environment?: string | undefined;
+        /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
+        readonly turnId?: string | undefined;
+      },
+      options?: { readonly once?: boolean },
+    ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }
 >()("t3/workflows/WorkflowAgents") {}

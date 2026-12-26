@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, type ServerSourceUpdateStatus, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ServerSourceUpdateStatus } from "@t3tools/contracts/server";
 
 import {
   canCancelSourceUpdate,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a dev script over plain files, like workflow-link.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a dev script over plain files, like workflow-link.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

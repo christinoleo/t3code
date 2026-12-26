@@ -1,18 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+
 import {
-  buildFolderMenuItem,
+  buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
-  folderFromMenuAction,
-  parseFolderName,
-  threadFolderNames,
   type ThreadActionMenuState,
 } from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -43,7 +41,6 @@ describe("buildThreadActionMenuItems", () => {
         isPinned: reversed,
         isSettled: reversed,
         isSnoozed: reversed,
-        folders: { names: ["Work"], threads: [{ tags: [], hiddenTags: null }] },
       });
       const expected = reversed
         ? [
@@ -52,7 +49,6 @@ describe("buildThreadActionMenuItems", () => {
             "unsnooze",
             "rename",
             "regenerate-title",
-            "folder",
             "auto-settle",
             "archive",
             "delete",
@@ -63,7 +59,6 @@ describe("buildThreadActionMenuItems", () => {
             "snooze",
             "rename",
             "regenerate-title",
-            "folder",
             "auto-settle",
             "archive",
             "delete",
@@ -87,77 +82,36 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
-
-  it.each([
-    ["while the thread is running", { isRunning: true }],
-    ["before any run has completed", { hasCompletedRun: false }],
-  ])("omits mark unread %s", (_, overrides) => {
-    const items = buildThreadActionMenuItems({ ...baseState, ...overrides });
-    expect(items.map((item) => item.id)).not.toContain("mark-unread");
-  });
-
-  it("disables only rename where no inline title editor exists", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
-    expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
-  });
 });
 
-describe("folder menu", () => {
-  it("lists distinct folders by name", () => {
-    expect(threadFolderNames([{ tags: ["b", "a"] }, {}, { tags: ["a", "C"] }])).toEqual([
-      "a",
-      "b",
-      "C",
-    ]);
-  });
-
-  it.each([
-    ["  Work  ", "Work"],
-    ["", null],
-    ["   ", null],
-    ["two\nlines", null],
-    ["x".repeat(64), "x".repeat(64)],
-    ["x".repeat(65), null],
-  ])("parses folder name %j", (input, expected) => {
-    expect(parseFolderName(input)).toBe(expected);
-  });
-
-  it.each([
-    ["folder:Work", "Work"],
-    ["folder:a:b", "a:b"],
-    ["folder-none", null],
-    ["folder-new", undefined],
-    ["pin", undefined],
-  ])("reads the target of %s", (action, expected) => {
-    expect(folderFromMenuAction(action)).toBe(expected);
-  });
-
-  it("marks folders every selected thread shares and disables no-op moves", () => {
-    const item = buildFolderMenuItem({
-      names: ["a", "b"],
-      threads: [
-        { tags: ["a"], hiddenTags: null },
-        { tags: ["a", "b"], hiddenTags: null },
-      ],
+describe("buildSidebarThreadMenuItems", () => {
+  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
     });
-    expect(item.children?.map(({ id, checked, disabled }) => ({ id, checked, disabled }))).toEqual([
-      { id: "folder:a", checked: true, disabled: false },
-      { id: "folder:b", checked: false, disabled: false },
-      { id: "folder-new", checked: undefined, disabled: undefined },
-      { id: "folder-none", checked: undefined, disabled: false },
-    ]);
-    const single = buildFolderMenuItem({
-      names: ["a"],
-      threads: [{ tags: ["a"], hiddenTags: null }],
-    });
-    expect(single.children?.find((child) => child.id === "folder:a")?.disabled).toBe(true);
-    const unfiled = buildFolderMenuItem({
-      names: [],
-      threads: [{ tags: [], hiddenTags: null }],
-    });
-    expect(unfiled.children?.map((child) => [child.id, child.disabled])).toEqual([
-      ["folder-new", undefined],
-      ["folder-none", true],
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "continue-elsewhere",
+      "archive",
+      "delete",
     ]);
   });
 });

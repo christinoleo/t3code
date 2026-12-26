@@ -1,14 +1,14 @@
 // Fork-only: the software factory's per-project settings (christinoleo/t3code#85).
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   factoryProjectSettingsOf,
   factorySettingsPatch,
   type FactoryBudgets,
   type FactoryProjectSettingsPatch,
-  IssueTrackerKind,
-  type ProjectId,
-  type PullRequestMergeMethod,
   TASK_TRACKER_KIND,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { msg, useGT, useMessages } from "gt-react";
@@ -166,17 +166,15 @@ function CheckoutFactory({
   );
 
   return (
-    <SettingsSection id="project-factory" title={gt("Factory")}>
+    <SettingsSection id="project-factory" title={gt`Factory`}>
       <SettingsRow
-        title={gt("Factory")}
+        title={gt`Factory`}
         description={
           <>
-            {gt(
-              "Builds this project's T3 tasks into merged pull requests on its own. Its agents ask you in their own chats what they can't decide. On also turns on Workflows and lists the project's T3 tasks in Issues. Off starts no new tasks; running ones finish.",
-            )}
+            {gt`Builds this project's T3 tasks into merged pull requests on its own. Its agents ask you in their own chats what they can't decide. On also turns on Workflows and lists the project's T3 tasks in Issues. Off starts no new tasks; running ones finish.`}
             {showCheckout ? (
               <span className="mt-1 block truncate">
-                {member.environmentLabel ?? gt("Environment")} · {member.workspaceRoot}
+                {member.environmentLabel ?? gt`Environment`} · {member.workspaceRoot}
               </span>
             ) : null}
           </>
@@ -186,21 +184,19 @@ function CheckoutFactory({
             checked={factory.enabled}
             disabled={!factory.enabled && noModel}
             onCheckedChange={(checked) => void save({ enabled: Boolean(checked) })}
-            aria-label={gt("Factory")}
+            aria-label={gt`Factory`}
           />
         }
       />
       <SettingsRow
-        title={gt("Builder model")}
+        title={gt`Builder model`}
         description={
           noModel ? (
             <span className="text-destructive-foreground">
-              {gt(
-                "The factory can't start agents with an automatic model. Pick a builder model, or choose this project's model under New threads.",
-              )}
+              {gt`The factory can't start agents with an automatic model. Pick a builder model, or choose this project's model under New threads.`}
             </span>
           ) : (
-            gt("Builds each task. Unset uses the project's default model.")
+            gt`Builds each task. Unset uses the project's default model.`
           )
         }
         control={
@@ -215,8 +211,8 @@ function CheckoutFactory({
                 modelOptionsByInstance={modelOptionsByInstance}
                 isComposerOwned={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                triggerAriaLabel={gt("Builder model")}
-                {...(factory.builder === null ? { triggerLabel: gt("Project default") } : {})}
+                triggerAriaLabel={gt`Builder model`}
+                {...(factory.builder === null ? { triggerLabel: gt`Project default` } : {})}
                 onInstanceModelChange={(instanceId, model) =>
                   void save({ builder: createModelSelection(instanceId, model) })
                 }
@@ -224,17 +220,15 @@ function CheckoutFactory({
             ) : null}
             {factory.builder !== null && (defaultModel !== null || !factory.enabled) ? (
               <Button size="xs" variant="outline" onClick={() => void save({ builder: null })}>
-                {gt("Use default")}
+                {gt`Use default`}
               </Button>
             ) : null}
           </div>
         }
       />
       <SettingsRow
-        title={gt("Reviewer model")}
-        description={gt(
-          "Reviews each pull request in a thread of its own, never the builder's. Unset uses the builder's model, or the project's default model when the builder is unset too.",
-        )}
+        title={gt`Reviewer model`}
+        description={gt`Reviews each pull request in a thread of its own, never the builder's. Unset uses the builder's model, or the project's default model when the builder is unset too.`}
         control={
           <div className="flex flex-wrap items-center justify-end gap-2">
             {shown !== null ? (
@@ -247,11 +241,11 @@ function CheckoutFactory({
                 modelOptionsByInstance={modelOptionsByInstance}
                 isComposerOwned={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                triggerAriaLabel={gt("Reviewer model")}
+                triggerAriaLabel={gt`Reviewer model`}
                 {...(factory.reviewer === null
                   ? {
                       triggerLabel:
-                        factory.builder === null ? gt("Project default") : gt("Same as builder"),
+                        factory.builder === null ? gt`Project default` : gt`Same as builder`,
                     }
                   : {})}
                 onInstanceModelChange={(instanceId, model) =>
@@ -261,21 +255,21 @@ function CheckoutFactory({
             ) : null}
             {factory.reviewer !== null ? (
               <Button size="xs" variant="outline" onClick={() => void save({ reviewer: null })}>
-                {gt("Use default")}
+                {gt`Use default`}
               </Button>
             ) : null}
           </div>
         }
       />
       <SettingsRow
-        title={gt("Merge method")}
-        description={gt("How the factory merges a pull request its reviewer approved.")}
+        title={gt`Merge method`}
+        description={gt`How the factory merges a pull request its reviewer approved.`}
         control={
           <Select
             value={factory.mergeMethod}
             onValueChange={(value) => void save({ mergeMethod: value as PullRequestMergeMethod })}
           >
-            <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Merge method")}>
+            <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Merge method`}>
               <SelectValue>
                 {(value: PullRequestMergeMethod) => m(MERGE_METHODS[value])}
               </SelectValue>
@@ -291,17 +285,15 @@ function CheckoutFactory({
         }
       />
       <SettingsRow
-        title={gt("Check before merging")}
-        description={gt(
-          "A shell command the factory runs on the pull request merged into its current base, right before merging; the base is in $BASE. A failure goes back to the builder. Empty merges without it.",
-        )}
+        title={gt`Check before merging`}
+        description={gt`A shell command the factory runs on the pull request merged into its current base, right before merging; the base is in $BASE. A failure goes back to the builder. Empty merges without it.`}
       >
         <div className="mt-3 max-w-2xl pb-3.5">
           <Input
             key={factory.checkCommand}
             className="w-full"
             defaultValue={factory.checkCommand}
-            aria-label={gt("Check before merging")}
+            aria-label={gt`Check before merging`}
             onBlur={(event) => {
               const checkCommand = event.target.value.trim();
               if (checkCommand !== factory.checkCommand) void save({ checkCommand });

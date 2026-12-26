@@ -4,54 +4,32 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ExecutionEnvironmentDescriptor,
-  type OrchestrationProjectShell,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 
+import * as FactoryFixtures from "../../testkit/FactoryFixtures.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerConfig from "../config.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
 import * as FactoryTasks from "./FactoryTasks.ts";
 import * as TaskTracker from "./TaskTracker.ts";
 
 const ENVIRONMENT = EnvironmentId.make("env-owner");
-const shell = (id: string, title: string) =>
-  ({
-    id: ProjectId.make(id),
-    title,
-    workspaceRoot: `/work/${id}`,
-    defaultModelSelection: null,
-    scripts: [],
-    createdAt: "2026-11-28T00:00:00.000Z",
-    updatedAt: "2026-11-28T00:00:00.000Z",
-  }) satisfies OrchestrationProjectShell;
-const PROJECTS = [shell("alpha", "Alpha"), shell("beta", "Beta")];
-
-const fakes = Layer.mergeAll(
-  Layer.mock(ServerEnvironment.ServerEnvironment)({
-    getEnvironmentId: Effect.succeed(ENVIRONMENT),
-    getDescriptor: Effect.succeed({ label: "omarchy" } as ExecutionEnvironmentDescriptor),
-  }),
-  Layer.mock(ProjectService.ProjectService)({
-    listShells: () => Effect.succeed(PROJECTS),
-    getShell: (projectId) =>
-      Effect.succeed(Option.fromNullishOr(PROJECTS.find((project) => project.id === projectId))),
-  }),
+const fixtures = Layer.merge(
+  FactoryFixtures.layerEnvironment(ENVIRONMENT, "omarchy"),
+  FactoryFixtures.layerProjects([
+    { id: "alpha", title: "Alpha" },
+    { id: "beta", title: "Beta" },
+  ]),
 );
 const layer = FactoryTasks.layer.pipe(
-  Layer.provideMerge(Layer.merge(SqlitePersistence.layerMemory, fakes)),
+  Layer.provideMerge(fixtures),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
 const target = (scope: string, key: string) => ({ cwd: "/work", host: "t3", scope, key });
@@ -478,9 +456,8 @@ describe("TaskTracker", () => {
       const directory = yield* fileSystem.makeTempDirectoryScoped();
       // The in-memory database runs each query synchronously, so only a file one interleaves them.
       const onDisk = FactoryTasks.layer.pipe(
-        Layer.provideMerge(
-          Layer.merge(SqlitePersistence.layerFromPath(`${directory}/state.sqlite`), fakes),
-        ),
+        Layer.provideMerge(fixtures),
+        Layer.provideMerge(SqlitePersistence.layerFromPath(`${directory}/state.sqlite`)),
       );
       yield* Effect.gen(function* () {
         const { api, tasks } = yield* tracker;
@@ -538,8 +515,14 @@ describe("TaskTracker", () => {
                   IssueTrackerRegistry.IssueTrackerRegistry,
                   IssueTrackerRegistry.fromTrackers([api]),
                 ),
-                // Nothing is ever read from it: there is no secret to read.
-                Layer.mock(ServerSecretStore.ServerSecretStore)({}),
+                ServerSecretStore.layer.pipe(
+                  Layer.provide(
+                    ServerConfig.ServerConfig.layerTest(process.cwd(), {
+                      prefix: "t3-task-tracker-test-",
+                    }),
+                  ),
+                  Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+                ),
                 NodeCrypto.layer,
               ),
             ),

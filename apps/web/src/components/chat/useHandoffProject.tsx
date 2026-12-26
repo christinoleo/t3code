@@ -1,15 +1,12 @@
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadHandoffProjectChoice,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
 import { useAddProjectTargets } from "~/hooks/useAddProjectTargets";
 import { useLogicalProjectEnvironments } from "~/hooks/useLogicalProjectEnvironments";
-import { useProject, useProjects, useThreadShell } from "~/state/entities";
+import { useProject, useProjects, useThreadWorkspace } from "~/state/entities";
 import { openAddProjectToMachine } from "../AddProjectToMachineDialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
@@ -21,9 +18,9 @@ export function useHandoffProject(
   projectChoices?: ReadonlyArray<ThreadHandoffProjectChoice>,
 ) {
   const gt = useGT();
-  const thread = useThreadShell(threadRef);
+  const workspace = useThreadWorkspace(threadRef);
   const source = useProject(
-    thread ? { environmentId: threadRef.environmentId, projectId: thread.projectId } : null,
+    workspace ? { environmentId: threadRef.environmentId, projectId: workspace.projectId } : null,
   );
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
@@ -74,8 +71,8 @@ export function useHandoffProject(
             if (projectId && targetId) setPicked({ environmentId: targetId, projectId });
           }}
         >
-          <SelectTrigger size="sm" aria-label={gt("Choose a project")}>
-            <SelectValue>{project?.title ?? gt("Choose a project")}</SelectValue>
+          <SelectTrigger size="sm" aria-label={gt`Choose a project`}>
+            <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
             {candidates.map((candidate) => (

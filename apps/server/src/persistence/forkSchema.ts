@@ -5,91 +5,53 @@ import { createFactorySchema, FACTORY_SCHEMA_OBJECTS } from "../factory/factoryS
 
 // This fork merges upstream, whose migrator skips every id up to the highest recorded, so a
 // fork-only numbered migration breaks startup on a later merge. Fork schema goes in here instead.
-const THREAD_TAG_OBJECTS = [
-  "orchestration_v2_projection_thread_tags",
-  "orchestration_v2_projection_thread_tags_tag_idx",
+
+// The retired folder tag index; its triggers would otherwise keep writing on every thread update.
+const RETIRED_THREAD_TAG_TRIGGERS = [
   "orchestration_v2_projection_thread_tags_insert",
   "orchestration_v2_projection_thread_tags_update",
   "orchestration_v2_projection_thread_tags_delete",
 ];
+const RETIRED_THREAD_TAG_TABLE = "orchestration_v2_projection_thread_tags";
+const RETIRED_OBJECTS = [...RETIRED_THREAD_TAG_TRIGGERS, RETIRED_THREAD_TAG_TABLE];
 
-const allPresent = Effect.fn("forkSchema.allPresent")(function* (objects: ReadonlyArray<string>) {
+// A row once the server turned the retired folder tags into thread groups, so it never runs again.
+export const FOLDER_GROUP_CONVERSION_TABLE = "fork_folder_group_conversion";
+
+const countPresent = Effect.fn("forkSchema.countPresent")(function* (
+  objects: ReadonlyArray<string>,
+) {
   const sql = yield* SqlClient.SqlClient;
   const present = yield* sql<{ readonly name: string }>`
     SELECT name FROM sqlite_schema WHERE name IN ${sql.in(objects)}
   `;
-  return present.length === objects.length;
+  return present.length;
 });
 
 export const hasForkSchema = Effect.fn("forkSchema.hasForkSchema")(function* () {
-  return yield* allPresent([...THREAD_TAG_OBJECTS, ...FACTORY_SCHEMA_OBJECTS]);
-});
-
-/**
- * One row per tag a thread carries, so folder reads find a tag's threads by index instead of
- * scanning every payload's JSON. Triggers keep it exact on every write to the thread rows.
- */
-const ensureThreadTags = Effect.fn("forkSchema.ensureThreadTags")(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  yield* Effect.log("Rebuilding the thread tag index");
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* sql`
-        CREATE TABLE IF NOT EXISTS orchestration_v2_projection_thread_tags (
-          thread_id TEXT NOT NULL,
-          tag TEXT NOT NULL,
-          PRIMARY KEY (thread_id, tag)
-        ) WITHOUT ROWID
-      `;
-      yield* sql`
-        CREATE INDEX IF NOT EXISTS orchestration_v2_projection_thread_tags_tag_idx
-        ON orchestration_v2_projection_thread_tags(tag, thread_id)
-      `;
-      yield* sql`
-        CREATE TRIGGER IF NOT EXISTS orchestration_v2_projection_thread_tags_insert
-        AFTER INSERT ON orchestration_v2_projection_threads
-        WHEN json_valid(new.payload_json)
-        BEGIN
-          INSERT OR IGNORE INTO orchestration_v2_projection_thread_tags (thread_id, tag)
-          SELECT new.thread_id, value FROM json_each(new.payload_json, '$.tags') WHERE type = 'text';
-        END
-      `;
-      // Most payload writes leave tags alone; the WHEN keeps those from rewriting the rows.
-      yield* sql`
-        CREATE TRIGGER IF NOT EXISTS orchestration_v2_projection_thread_tags_update
-        AFTER UPDATE OF payload_json ON orchestration_v2_projection_threads
-        WHEN CASE WHEN json_valid(old.payload_json) THEN json_extract(old.payload_json, '$.tags') END
-          IS NOT CASE WHEN json_valid(new.payload_json) THEN json_extract(new.payload_json, '$.tags') END
-        BEGIN
-          DELETE FROM orchestration_v2_projection_thread_tags WHERE thread_id = old.thread_id;
-          INSERT OR IGNORE INTO orchestration_v2_projection_thread_tags (thread_id, tag)
-          SELECT new.thread_id, value
-          FROM json_each(CASE WHEN json_valid(new.payload_json) THEN new.payload_json ELSE '{}' END, '$.tags')
-          WHERE type = 'text';
-        END
-      `;
-      yield* sql`
-        CREATE TRIGGER IF NOT EXISTS orchestration_v2_projection_thread_tags_delete
-        AFTER DELETE ON orchestration_v2_projection_threads
-        BEGIN
-          DELETE FROM orchestration_v2_projection_thread_tags WHERE thread_id = old.thread_id;
-        END
-      `;
-      // A missing trigger (an upstream table rebuild drops them) may have let rows drift.
-      yield* sql`DELETE FROM orchestration_v2_projection_thread_tags`;
-      yield* sql`
-        INSERT OR IGNORE INTO orchestration_v2_projection_thread_tags (thread_id, tag)
-        SELECT t.thread_id, tag.value
-        FROM orchestration_v2_projection_threads t, json_each(t.payload_json, '$.tags') tag
-        WHERE json_valid(t.payload_json) AND tag.type = 'text'
-      `;
-    }),
+  return (
+    (yield* countPresent(FACTORY_SCHEMA_OBJECTS)) === FACTORY_SCHEMA_OBJECTS.length &&
+    (yield* countPresent([FOLDER_GROUP_CONVERSION_TABLE])) === 1 &&
+    (yield* countPresent(RETIRED_OBJECTS)) === 0
   );
 });
 
 export const ensureForkSchema = Effect.fn("forkSchema.ensureForkSchema")(function* () {
-  if (!(yield* allPresent(THREAD_TAG_OBJECTS))) yield* ensureThreadTags();
-  if (!(yield* allPresent(FACTORY_SCHEMA_OBJECTS))) {
-    yield* (yield* SqlClient.SqlClient).withTransaction(createFactorySchema());
+  const sql = yield* SqlClient.SqlClient;
+  if ((yield* countPresent(RETIRED_OBJECTS)) > 0) {
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        for (const trigger of RETIRED_THREAD_TAG_TRIGGERS) {
+          yield* sql.unsafe(`DROP TRIGGER IF EXISTS ${trigger}`);
+        }
+        yield* sql.unsafe(`DROP TABLE IF EXISTS ${RETIRED_THREAD_TAG_TABLE}`);
+      }),
+    );
   }
+  if ((yield* countPresent(FACTORY_SCHEMA_OBJECTS)) !== FACTORY_SCHEMA_OBJECTS.length) {
+    yield* sql.withTransaction(createFactorySchema());
+  }
+  yield* sql.unsafe(
+    `CREATE TABLE IF NOT EXISTS ${FOLDER_GROUP_CONVERSION_TABLE} (converted_at TEXT NOT NULL)`,
+  );
 });

@@ -5,14 +5,14 @@ import {
   selectEnvironmentQueryData,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, ServerSourceUpdateError } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ServerSourceUpdateError } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
-import { msg, useMessages } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
+import { type M, msg, useMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import { useNowAfter } from "~/hooks/useDeadline";
-import { m } from "~/i18n/messages";
 import {
   readLocalStorageValue,
   subscribeLocalStorageKey,
@@ -160,12 +160,12 @@ export function useSourceUpdateMachines() {
   );
 }
 
-const toastFailure = (title: string, error: unknown) =>
+const toastFailure = (m: M, title: string, error: unknown) =>
   toastManager.add(
     stackedThreadToast({
       type: "error",
       title,
-      description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+      description: thrownErrorMessage(error, m) ?? m(msg`An error occurred.`),
     }),
   );
 
@@ -176,6 +176,7 @@ export function dismissSourceUpdateOutcome(environmentId: EnvironmentId, phase: 
 }
 
 export function useSourceUpdateActions() {
+  const m = useMessages();
   const runUpdate = useAtomCommand(serverEnvironment.runSourceUpdate, { reportFailure: false });
   const cancelUpdate = useAtomCommand(serverEnvironment.cancelSourceUpdate, {
     reportFailure: false,
@@ -187,13 +188,13 @@ export function useSourceUpdateActions() {
     const error = squashAtomCommandFailure(result);
     if (!force && isSourceUpdateError(error) && error.reason === "turns-running") {
       const confirmed = await ensureLocalApi().dialogs.confirm(
-        m(msg("{message}\n\nUpdate and restart anyway?"), { message: error.message }),
+        m(msg`${{ message: error.message }}\n\nUpdate and restart anyway?`),
         { variant: "destructive" },
       );
       if (confirmed) await update(environmentId, true);
       return;
     }
-    toastFailure(m(msg("Could not update from source")), error);
+    toastFailure(m, m(msg`Could not update from source`), error);
   };
 
   const cancel = async (environmentId: EnvironmentId): Promise<void> => {
@@ -208,7 +209,7 @@ export function useSourceUpdateActions() {
     if (!confirmed) return;
     const result = await cancelUpdate({ environmentId, input: {} });
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
-    toastFailure(m(msg("Could not cancel the update")), squashAtomCommandFailure(result));
+    toastFailure(m, m(msg`Could not cancel the update`), squashAtomCommandFailure(result));
   };
 
   return { update, cancel };

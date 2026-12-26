@@ -1,4 +1,4 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import { useGT } from "gt-react";
 
 import { formatBytes } from "../../lib/formatBytes";
@@ -13,14 +13,12 @@ export function ThreadDetailsSwapRow({ snapshot }: { readonly snapshot: HostReso
   const used = Math.max(0, total - free);
   return (
     <UsageRow
-      label={gt("Swap", { $context: "machine load row label" })}
+      label={gt({ context: "machine load row label" })`Swap`}
       fill={Math.round(Math.min(1, used / total) * 100)}
       tone={null}
       muted
       value={`${formatBytes(used)} / ${formatBytes(total)}`}
-      tooltip={
-        <span className="text-foreground">{gt("{free} free", { free: formatBytes(free) })}</span>
-      }
+      tooltip={<span className="text-foreground">{gt`${{ free: formatBytes(free) }} free`}</span>}
     />
   );
 }

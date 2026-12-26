@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises real symlinks in a temp folder.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises real symlinks in a temp folder.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

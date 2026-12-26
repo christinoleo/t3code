@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { TASK_STATES, TaskState } from "@t3tools/contracts";
+import { TASK_STATES, TaskState } from "@t3tools/contracts/factory";
 
 export const Actor = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("factory"), runId: Schema.String }),

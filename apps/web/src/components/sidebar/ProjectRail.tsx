@@ -10,9 +10,9 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { EyeIcon, EyeOffIcon, FolderIcon, LayersIcon } from "lucide-react";
+import { EyeIcon, EyeOffIcon, LayersIcon } from "lucide-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ProjectIconOverride } from "@t3tools/contracts";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
@@ -24,7 +24,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { deriveProjectIdentity } from "../../projectIdentity";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
-import { ProjectFavicon, ProjectIconOverrideView } from "../ProjectFavicon";
+import { ProjectFavicon, ThreadGroupIcon } from "../ProjectFavicon";
 import { ProjectMonogram } from "../ProjectMonogram";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -39,7 +39,7 @@ const HIDE_IDLE_KEY = "t3code:sidebar:project-rail-hide-idle";
 const LONG_PRESS_TOLERANCE_PX = 6;
 
 /**
- * A column of project and folder tiles beside the thread list. It is another
+ * A column of project and thread group tiles beside the thread list. It is another
  * view of the sidebar's filter: a tile shows only its threads, Shift or Ctrl
  * adds it to what is shown, and the top tile shows everything.
  * Tile state reads the minute clock here, so only the rail re-renders on it.
@@ -52,7 +52,6 @@ export function ProjectRail(props: {
   onUnscope: (keys: string[]) => void;
   onSelect: (key: string, additive: boolean) => void;
   onMove: (activeKey: string, overKey: string) => void;
-  folderIcons: Readonly<Record<string, ProjectIconOverride>>;
   onTileMenu: (tile: ProjectRailTile, position: { x: number; y: number }) => void;
 }) {
   const { selectedKeys } = props;
@@ -108,10 +107,10 @@ export function ProjectRail(props: {
     props.onMove(String(event.active.id), String(event.over.id));
   };
   const gt = useGT();
-  const hideLabel = hideIdle ? gt("Show idle projects") : gt("Hide idle projects");
+  const hideLabel = hideIdle ? gt`Show idle projects` : gt`Hide idle projects`;
   return (
     <nav
-      aria-label={gt("Projects")}
+      aria-label={gt`Projects`}
       className="flex w-12 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-sidebar-border py-2 [scrollbar-width:none]"
       onTouchEndCapture={(event) => {
         if (!touchLiftedRef.current) return;
@@ -120,7 +119,7 @@ export function ProjectRail(props: {
       }}
     >
       <RailTileButton
-        label={gt("All projects")}
+        label={gt`All projects`}
         selected={selectedKeys.length === 0}
         dot={allDot}
         onClick={() => props.onSelectAll()}
@@ -174,7 +173,6 @@ export function ProjectRail(props: {
               dot={states.get(tile.key)?.dot ?? null}
               idle={states.get(tile.key)?.idle ?? false}
               selected={selectedKeys.includes(tile.key)}
-              folderIcon={tile.kind === "folder" ? props.folderIcons[tile.tag] : undefined}
               onSelect={props.onSelect}
               onTileMenu={props.onTileMenu}
             />
@@ -190,7 +188,6 @@ function SortableRailTile(props: {
   dot: ProjectRailDot;
   idle: boolean;
   selected: boolean;
-  folderIcon: ProjectIconOverride | undefined;
   onSelect: (key: string, additive: boolean) => void;
   onTileMenu: (tile: ProjectRailTile, position: { x: number; y: number }) => void;
 }) {
@@ -214,12 +211,8 @@ function SortableRailTile(props: {
       }}
     >
       <RailTileButton
-        label={tile.kind === "project" ? tile.group.displayName : tile.tag}
-        detail={
-          tile.kind === "project"
-            ? tile.group.workspaceRoot
-            : gt("Folder", { $context: "kind of sidebar rail tile" })
-        }
+        label={tile.kind === "project" ? tile.group.displayName : tile.threadGroup.name}
+        detail={tile.kind === "project" ? tile.group.workspaceRoot : gt`Thread group`}
         selected={props.selected}
         quiet={idle}
         dot={dot}
@@ -230,29 +223,17 @@ function SortableRailTile(props: {
         {tile.kind === "project" ? (
           <ProjectFavicon project={tile.group} className="size-5" />
         ) : (
-          <span className="relative inline-flex">
-            <FolderTileIcon tag={tile.tag} icon={props.folderIcon} className="size-5" />
-            <span
-              aria-hidden
-              data-slot="folder-tile-badge"
-              className="absolute -right-1.5 -bottom-1.5 flex size-3 items-center justify-center rounded-sm bg-sidebar text-sidebar-foreground/70"
-            >
-              <FolderIcon className="size-2.5" />
-            </span>
-          </span>
+          <ThreadGroupTileIcon group={tile.threadGroup} className="size-5" />
         )}
       </RailTileButton>
     </div>
   );
 }
 
-export function FolderTileIcon(props: {
-  tag: string;
-  icon: ProjectIconOverride | undefined;
-  className: string;
-}) {
-  if (props.icon) return <ProjectIconOverrideView icon={props.icon} className={props.className} />;
-  const identity = deriveProjectIdentity(props.tag);
+export function ThreadGroupTileIcon(props: { group: ThreadGroup; className: string }) {
+  if (props.group.icon)
+    return <ThreadGroupIcon icon={props.group.icon} className={props.className} />;
+  const identity = deriveProjectIdentity(props.group.name);
   return (
     <ProjectMonogram text={identity.monogram} color={identity.color} className={props.className} />
   );

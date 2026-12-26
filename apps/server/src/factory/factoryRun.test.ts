@@ -1,8 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { FactoryProjectSettings, ProviderInstanceId, type TaskState } from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { FactoryProjectSettings, type TaskState } from "@t3tools/contracts/factory";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -12,12 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
-import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
-import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunTags.ts";
-import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
-import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
-import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   type AgentResult,
   WorkflowAgentError,
@@ -124,16 +119,7 @@ const run = Effect.fnUntraced(function* <A, E>(
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-factory-" });
-  const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
-  yield* Effect.provide(
-    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
-      Effect.andThen(WorkflowRunTagsMigration),
-      Effect.andThen(WorkflowMailSenderMigration),
-      Effect.andThen(WorkflowPoolsMigration),
-      Effect.andThen(WorkflowRunSubjectMigration),
-    ),
-    database,
-  );
+  const database = SqlitePersistence.layerFromPath(path.join(directory, "state.sqlite"));
   const engine = WorkflowEngine.layer([makeFactoryRun(setup.deps)]).pipe(
     Layer.provide(Layer.succeed(WorkflowAgents, setup.agents)),
     Layer.provide(Layer.succeed(WorkflowForge, setup.forge)),
@@ -195,11 +181,8 @@ it.effect("builds, waits for checks, reviews, merges and marks the task Done", (
       build?.input.prompt,
       `git push origin HEAD:factory/T3-1-${Date.parse(CREATED_AT).toString(36)}`,
     );
-    // The run is about the chat that filed the task, so its agents are that chat's tasks.
-    assert.deepStrictEqual(
-      [build?.input.parent, review?.input.parent],
-      ["thread-filer", "thread-filer"],
-    );
+    // The run is about the chat that filed the task: a split its worker files belongs to that chat.
+    assert.deepStrictEqual([done.subject?.kind, done.subject?.key], ["thread", "thread-filer"]);
     assert.equal(review?.step, "review/0/0/0");
     assert.include(review?.input.prompt, "`maestro-reviewer` skill");
     assert.notEqual(review?.input.thread, "thread-1");

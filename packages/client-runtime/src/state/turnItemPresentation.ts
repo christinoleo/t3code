@@ -2,7 +2,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
@@ -16,6 +16,16 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
         item.type === "run_interrupt_result" ||
         (item.type === "error" &&
           item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE)))
+  );
+}
+
+/** A reply the provider withdrew after a retry replaced it; it has nothing to show. */
+export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "assistant_message" &&
+    item.status === "cancelled" &&
+    item.text.length === 0 &&
+    !item.attachments?.length
   );
 }
 

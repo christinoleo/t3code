@@ -2,30 +2,29 @@
 import {
   CommandId,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  type OrchestrationV2WorkflowOrigin,
-  type ProviderInteractionMode,
-  type RuntimeMode,
   ProjectId,
-  ProviderInstanceId,
-  type RunId,
   ThreadId,
-} from "@t3tools/contracts";
-import { subagentResultForRun } from "@t3tools/provider-core/server/subagentProjection";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import * as Digest from "effect/crypto/Digest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Schema from "effect/Schema";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
+import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -35,9 +34,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  agentMessageId,
   isProjectPath,
   launchOnContinue,
-  type PersonWait,
   WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
@@ -47,45 +46,24 @@ import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
+const ISSUE_LINK_TIMEOUT = Duration.seconds(30);
+
+// A message refused before it was stored says why (such as its length), so the script can fix it.
+const isRejected = Schema.is(OrchestratorCommandRejectedError);
+const isLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
+const refusalOf = (cause: unknown): string | undefined =>
+  isRejected(cause)
+    ? typeof cause.cause === "string"
+      ? cause.cause
+      : undefined
+    : isLaunchError(cause)
+      ? refusalOf(cause.cause)
+      : undefined;
 
 const failed = (reason: string) => (cause: unknown) =>
   new WorkflowAgentError({
-    reason: `${reason}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
   });
-
-/** How long `requests` kept a person's answer open since `sinceMillis`, and whether one still is. */
-export const personWaitOf = (
-  requests: ReadonlyArray<
-    Pick<OrchestrationV2RuntimeRequest, "kind" | "status" | "createdAt" | "resolvedAt">
-  >,
-  sinceMillis: number,
-  now: number,
-): PersonWait => {
-  let open = false;
-  const waits: Array<readonly [from: number, to: number]> = [];
-  for (const request of requests) {
-    // T3 answers these itself; every other request waits on a person.
-    if (request.kind === "dynamic_tool_call" || request.kind === "auth_refresh") continue;
-    const pending = request.status === "pending";
-    open ||= pending;
-    const from = Math.max(DateTime.toEpochMillis(request.createdAt), sinceMillis);
-    const to =
-      request.resolvedAt !== null
-        ? DateTime.toEpochMillis(request.resolvedAt)
-        : pending
-          ? now
-          : from;
-    if (to > from) waits.push([from, to]);
-  }
-  // Two requests open at once are one wait, not two.
-  let waitedMs = 0;
-  let counted = 0;
-  for (const [from, to] of waits.toSorted((left, right) => left[0] - right[0])) {
-    waitedMs += Math.max(0, to - Math.max(from, counted));
-    counted = Math.max(counted, to);
-  }
-  return { open, waitedMs };
-};
 
 const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -93,11 +71,12 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
-  const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-  // A tracker that is down must not cost the step its agent.
+  const scope = yield* Effect.scope;
+  // The step records its turn only once `start` returns, so a slow or down tracker must not
+  // hold that up or cost the step its agent.
   const showIssue = (issue: IssueAddress | undefined, threadId: string) =>
     issue === undefined
       ? Effect.void
@@ -118,12 +97,20 @@ const make = Effect.gen(function* () {
               source: "agent",
             }),
           ),
+          Effect.timeout(ISSUE_LINK_TIMEOUT),
           Effect.catch((error) =>
             Effect.logWarning("Could not link a workflow agent's thread to its issue", {
               threadId,
-              reason: error.message,
+              cause: error,
             }),
           ),
+          Effect.onInterrupt(() =>
+            Effect.logWarning("Stopped linking a workflow agent's thread to its issue", {
+              threadId,
+            }),
+          ),
+          Effect.forkIn(scope),
+          Effect.asVoid,
         );
   // What the agent opened or linked while it worked is part of what its step touched.
   const noteLinked = (threadId: ThreadId, sinceMillis: number | undefined) =>
@@ -143,15 +130,6 @@ const make = Effect.gen(function* () {
   /** The linked environment a step names, or nothing when it names this one. */
   const elsewhere = (environment: string | undefined) =>
     environment === here ? undefined : environment;
-
-  // Thread, message and command ids all derive from the step's key, so a start that is asked for
-  // again after a crash finds the turn it already started.
-  const idOf = Effect.fn("WorkflowAgentThreads.idOf")(function* (key: string) {
-    const hash = yield* digest
-      .digest(Digest.sha256, new TextEncoder().encode(key))
-      .pipe(Effect.mapError(failed("Could not derive the turn's id")));
-    return `workflow:${Hex.encode(hash)}`;
-  });
 
   const projectDefaults = Effect.fn("WorkflowAgentThreads.projectDefaults")(function* (
     projectId: ProjectId,
@@ -185,91 +163,9 @@ const make = Effect.gen(function* () {
     return found.value.id;
   });
 
-  /**
-   * The step's thread as a delegated task of `parent`, through the same command `delegate_task`
-   * sends: it shows under that chat, settles as its subagent, and its questions wake it.
-   * Nothing, so the step starts a thread of its own, when that chat is gone, idle forever or in
-   * another project.
-   */
-  const delegate = Effect.fn("WorkflowAgentThreads.delegate")(function* (task: {
-    readonly parent: ThreadId;
-    readonly projectId: ProjectId;
-    readonly commandId: CommandId;
-    readonly title: string;
-    readonly prompt: string;
-    readonly modelSelection: ModelSelection;
-    readonly runtimeMode: RuntimeMode;
-    readonly interactionMode: ProviderInteractionMode;
-    readonly workflowRun: OrchestrationV2WorkflowOrigin;
-    readonly workspace: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
-    readonly outputSchema: Readonly<Record<string, Schema.Json>> | undefined;
-  }) {
-    const shell = yield* threads
-      .getThreadShell(task.parent)
-      .pipe(Effect.mapError(failed("Could not read the chat the step works for")));
-    if (
-      shell === null ||
-      shell.deletedAt !== null ||
-      shell.archivedAt !== null ||
-      shell.projectId !== task.projectId ||
-      shell.latestRunId === null
-    ) {
-      return undefined;
-    }
-    const { runs } = yield* threads
-      .getThreadRecords(task.parent, ["runs"], { runIds: [shell.latestRunId] })
-      .pipe(Effect.mapError(failed("Could not read the chat the step works for")));
-    const parentRun = runs[0];
-    if (parentRun === undefined || parentRun.rootNodeId === null) return undefined;
-    const result = yield* threads
-      .dispatch({
-        type: "delegated_task.request",
-        createdBy: "system",
-        creationSource: "server",
-        commandId: task.commandId,
-        parentThreadId: task.parent,
-        parentRunId: parentRun.id,
-        parentNodeId: parentRun.rootNodeId,
-        task: task.prompt,
-        title: task.title,
-        modelSelection: task.modelSelection,
-        runtimeMode: task.runtimeMode,
-        interactionMode: task.interactionMode,
-        ...(task.workspace === undefined ? {} : { workspaceStrategy: task.workspace }),
-        // The workflow reads the result itself, so the chat is woken only for questions.
-        completionWake: "settled_only",
-        workflowRun: task.workflowRun,
-        ...(task.outputSchema === undefined ? {} : { outputSchema: task.outputSchema }),
-      })
-      .pipe(Effect.mapError(failed("Could not delegate the step to its chat")));
-    const childThreadId = result.storedEvents.flatMap((stored) =>
-      stored.event.type === "subagent.updated" && stored.event.payload.origin === "app_owned"
-        ? [stored.event.payload.childThreadId]
-        : [],
-    )[0];
-    const childRun = result.storedEvents.flatMap((stored) =>
-      stored.event.type === "run.created" && stored.event.threadId === childThreadId
-        ? [stored.event.payload]
-        : [],
-    )[0];
-    if (childThreadId == null || childRun === undefined) {
-      return yield* new WorkflowAgentError({
-        reason: "The delegated step started no thread or turn.",
-      });
-    }
-    if (childRun.workspacePreparation !== undefined) {
-      yield* launches.prepareRun({
-        commandId: task.commandId,
-        threadId: childThreadId,
-        runId: childRun.id,
-      });
-    }
-    return { threadId: childThreadId, turnId: childRun.id };
-  });
-
   const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
-      const id = yield* idOf(input.key);
+      const id = agentMessageId(input.key);
       const environment = elsewhere(input.environment);
       if (environment !== undefined) return yield* linked.start(input, environment, id, here);
       const commandId = CommandId.make(id);
@@ -335,29 +231,6 @@ const make = Effect.gen(function* () {
           misconfigured: true,
         });
       }
-      const runtimeMode = input.launch?.runtimeMode ?? defaults.defaultRuntimeMode;
-      const interactionMode = input.launch?.interactionMode ?? "default";
-      const workflowRun: OrchestrationV2WorkflowOrigin = { environmentId: here, ...input.origin };
-      const delegated =
-        input.parent === undefined
-          ? undefined
-          : yield* delegate({
-              parent: ThreadId.make(input.parent),
-              projectId,
-              commandId,
-              title: input.title,
-              prompt: input.prompt,
-              modelSelection,
-              runtimeMode,
-              interactionMode,
-              workflowRun,
-              workspace: input.launch?.workspace,
-              outputSchema: input.outputSchema,
-            });
-      if (delegated !== undefined) {
-        yield* showIssue(input.issue, delegated.threadId);
-        return delegated;
-      }
       const launched = yield* launches
         .launch({
           commandId,
@@ -366,13 +239,13 @@ const make = Effect.gen(function* () {
           title: input.title,
           titleRenamed: true,
           modelSelection,
-          runtimeMode,
-          interactionMode,
+          runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
+          interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },
           initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
           createdBy: "system",
           creationSource: "server",
-          workflowRun,
+          workflowRun: { environmentId: here, ...input.origin },
         })
         .pipe(Effect.mapError(failed("Could not start the thread")));
       const run = launched.projection.runs.find(
@@ -447,10 +320,36 @@ const make = Effect.gen(function* () {
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
-          return { ending, detail: run.status, reply: "" };
+          const records = yield* threads
+            .getThreadRecords(threadId, ["turnItems"], {
+              turnItemRunId: run.id,
+              turnItemTypes: ["error"],
+            })
+            .pipe(Effect.mapError(failed("Could not read the turn's failure")), Effect.result);
+          if (Result.isFailure(records)) {
+            // A stopped turn only needs the detail for display. A failed turn needs it to decide
+            // whether to start another turn.
+            if (ending === "stopped") return { ending, detail: run.status, reply: "" };
+            return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
+          }
+          const items = records.success.turnItems;
+          const error = items.findLast((item) => item.type === "error")?.failure.message;
+          const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
+          return {
+            ending,
+            detail: error ? `${run.status}: ${error}` : run.status,
+            reply: "",
+            ...(limited ? { usageLimited: true } : {}),
+          };
         }
         const records = yield* threads
-          .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"])
+          .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {
+            messageRoles: ["assistant"],
+            messageRunIds: [run.id],
+            turnItemRunId: run.id,
+            turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+          })
           .pipe(Effect.mapError(failed("Could not read the turn's reply")));
         return {
           ending: "completed" as const,
@@ -460,35 +359,10 @@ const make = Effect.gen(function* () {
         };
       }
     }),
-    personWait: Effect.fn("WorkflowAgentThreads.personWait")(function* (thread, sinceMillis) {
-      if (elsewhere(thread.environment) !== undefined) return { open: false, waitedMs: 0 };
-      const records = yield* threads
-        .getThreadRecords(ThreadId.make(thread.threadId), ["runtimeRequests"])
-        .pipe(Effect.mapError(failed("Could not read the thread's questions")));
-      return personWaitOf(records.runtimeRequests, sinceMillis, yield* Clock.currentTimeMillis);
-    }),
-    settle: Effect.fn("WorkflowAgentThreads.settle")(function* (thread, attempt) {
-      // A linked environment settles its own threads.
-      if (elsewhere(thread.environment) !== undefined) return;
-      const threadId = ThreadId.make(thread.threadId);
-      const shell = yield* threads
-        .getThreadShell(threadId)
-        .pipe(Effect.mapError(failed("Could not read the step's thread")));
-      if (shell === null || shell.deletedAt !== null || shell.settledOverride === "settled") return;
-      if (shell.pinnedAt != null) return;
-      if (thread.turnId !== undefined && shell.latestRunId !== thread.turnId) return;
-      yield* threads
-        .settleThread({
-          threadId,
-          commandId: CommandId.make(`workflow:settle:${thread.threadId}:${attempt}`),
-          byOwnAgent: false,
-        })
-        .pipe(Effect.mapError(failed("Could not settle the step's thread")));
-    }),
-    interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target) {
+    interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target, options) {
       const environment = elsewhere(target.environment);
       if (environment !== undefined)
-        return yield* linked.interrupt(target.threadId, environment, target.turnId);
+        return yield* linked.interrupt(target.threadId, environment, target.turnId, options);
       const thread = target.threadId;
       const threadId = ThreadId.make(thread);
       const shell = yield* threads
@@ -503,7 +377,9 @@ const make = Effect.gen(function* () {
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
           reason: "Its workflow run was cancelled",
-          ...(target.turnId === undefined ? {} : { runId: target.turnId as RunId }),
+          ...(target.turnId === undefined
+            ? {}
+            : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
@@ -517,14 +393,8 @@ const make = Effect.gen(function* () {
     result: Effect.fnUntraced(function* (turn, options) {
       return yield* withoutRoutineSpans(agents.result(turn, options));
     }),
-    personWait: Effect.fnUntraced(function* (thread, sinceMillis) {
-      return yield* withoutRoutineSpans(agents.personWait!(thread, sinceMillis));
-    }),
-    settle: Effect.fnUntraced(function* (thread, attempt) {
-      return yield* withoutRoutineSpans(agents.settle!(thread, attempt));
-    }),
-    interrupt: Effect.fnUntraced(function* (target) {
-      return yield* withoutRoutineSpans(agents.interrupt(target));
+    interrupt: Effect.fnUntraced(function* (target, options) {
+      return yield* withoutRoutineSpans(agents.interrupt(target, options));
     }),
   });
 });

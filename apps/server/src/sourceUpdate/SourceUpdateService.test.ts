@@ -1,14 +1,13 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  IssueTrackerKind,
-  IssueUnavailableError,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+// oxlint-disable effecttsgo/node-builtin-import -- the checkout is a real temp folder made at load.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TASK_TRACKER_KIND } from "@t3tools/contracts/factory";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type ServerProvider } from "@t3tools/contracts/server";
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -17,20 +16,26 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
+import * as FactoryTasks from "../factory/FactoryTasks.ts";
+import * as TaskTracker from "../factory/TaskTracker.ts";
 import * as IssueService from "../issue/IssueService.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as SourceUpdateService from "./SourceUpdateService.ts";
 
-const CHECKOUT = "/src/t3code";
+// A real folder: the checkout's project is opened on it.
+const CHECKOUT = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-source-checkout-"));
 const projectId = ProjectId.make("source-project");
-const threadId = ThreadId.make("merge-thread");
 
 const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
   stdout,
@@ -57,6 +62,19 @@ const claude: ServerProvider = {
   skills: [],
 };
 
+const scriptedAdapter = (
+  instanceId: ProviderInstanceId,
+  capabilities: typeof ClaudeProviderCapabilities | typeof CodexProviderCapabilities,
+) =>
+  McpToolkitSupport.makeScriptedProviderAdapter({
+    instanceId,
+    driver: ProviderDriverKind.make(instanceId),
+    model: "test",
+    cwd: CHECKOUT,
+    capabilities,
+    turns: [],
+  });
+
 const makeService = (
   options: {
     readonly env?: Record<string, string>;
@@ -74,124 +92,175 @@ const makeService = (
 ) => {
   const env = options.env ?? { T3CODE_SOURCE_CHECKOUT: CHECKOUT };
   const calls: Array<ReadonlyArray<string>> = [];
-  const launches: Array<ThreadLaunch.ThreadLaunchInput> = [];
+  const launches: Array<{
+    readonly input: ThreadLaunch.ThreadLaunchInput;
+    readonly threadId: ThreadId;
+  }> = [];
   const bootstraps: Array<ProjectService.ProjectBootstrapInput> = [];
   const created: Array<{
     readonly title: string;
     readonly body: string;
     readonly labels: ReadonlyArray<string>;
+    readonly displayKey: string;
   }> = [];
   const links: Array<ThreadIssueService.LinkThreadIssueInput> = [];
   const fetchStarted = Deferred.makeUnsafe<void>();
-  const layer = SourceUpdateService.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (input) => {
-            calls.push([input.command, ...input.args]);
-            const args = input.args.join(" ");
-            if (input.command === "systemd-run" && args === "--version") {
-              return Effect.succeed(output("", options.systemd === false ? 1 : 0));
-            }
-            if (input.command === "systemctl" && args.includes("show")) {
-              return Effect.succeed(output("Version=256\n", options.systemd === false ? 1 : 0));
-            }
-            if (input.command === "systemctl" && args.includes("is-active")) {
-              return Effect.succeed(
-                options.unitActive === true ? output("active\n") : output("inactive\n", 3),
-              );
-            }
-            if (
-              options.launchFails === true &&
-              input.command === "systemd-run" &&
-              input.args.includes("--unit")
-            ) {
-              return Effect.succeed({
-                ...output("", 1),
-                stderr: "Failed to find executable /src/t3code/auto-deploy.sh: No such file\n",
-              });
-            }
-            if (input.command === "systemctl" || input.command === "systemd-run") {
-              return Effect.succeed(output(""));
-            }
-            if (args.includes(" fetch ")) {
-              return Deferred.succeed(fetchStarted, undefined).pipe(
-                Effect.andThen(options.fetchGate ? Deferred.await(options.fetchGate) : Effect.void),
-                Effect.as(output("")),
-              );
-            }
-            if (args.includes("merge-tree")) {
-              return Effect.succeed(output("tree\n", options.upstreamConflicts === true ? 1 : 0));
-            }
-            if (args.includes("rev-parse --verify --quiet origin/main^{commit}")) {
-              return Effect.succeed(output("def5678\n"));
-            }
-            if (args.includes("built0..def5678")) return Effect.succeed(output("3\n"));
-            if (args.includes("log -1")) return Effect.succeed(output("abc1234\0Add a thing\n"));
-            if (args.includes("HEAD..origin/main")) return Effect.succeed(output("3\n"));
-            if (args.includes("HEAD..upstream/main")) return Effect.succeed(output("", 128));
-            if (args.includes("rev-parse HEAD")) return Effect.succeed(output("built0\n"));
-            if (args.includes("built0..HEAD")) return Effect.succeed(output("2\n"));
-            return Effect.succeed(output(""));
-          },
-        }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
+  const layerRunner = Layer.succeed(ProcessRunner.ProcessRunner, {
+    run: (input) => {
+      calls.push([input.command, ...input.args]);
+      const args = input.args.join(" ");
+      if (input.command === "systemd-run" && args === "--version") {
+        return Effect.succeed(output("", options.systemd === false ? 1 : 0));
+      }
+      if (input.command === "systemctl" && args.includes("show")) {
+        return Effect.succeed(output("Version=256\n", options.systemd === false ? 1 : 0));
+      }
+      if (input.command === "systemctl" && args.includes("is-active")) {
+        return Effect.succeed(
+          options.unitActive === true ? output("active\n") : output("inactive\n", 3),
+        );
+      }
+      if (
+        options.launchFails === true &&
+        input.command === "systemd-run" &&
+        input.args.includes("--unit")
+      ) {
+        return Effect.succeed({
+          ...output("", 1),
+          stderr: "Failed to find executable /src/t3code/auto-deploy.sh: No such file\n",
+        });
+      }
+      if (input.command === "systemctl" || input.command === "systemd-run") {
+        return Effect.succeed(output(""));
+      }
+      if (args.includes(" fetch ")) {
+        return Deferred.succeed(fetchStarted, undefined).pipe(
+          Effect.andThen(options.fetchGate ? Deferred.await(options.fetchGate) : Effect.void),
+          Effect.as(output("")),
+        );
+      }
+      if (args.includes("merge-tree")) {
+        return Effect.succeed(output("tree\n", options.upstreamConflicts === true ? 1 : 0));
+      }
+      if (args.includes("rev-parse --verify --quiet origin/main^{commit}")) {
+        return Effect.succeed(output("def5678\n"));
+      }
+      if (args.includes("built0..def5678")) return Effect.succeed(output("3\n"));
+      if (args.includes("log -1")) return Effect.succeed(output("abc1234\0Add a thing\n"));
+      if (args.includes("HEAD..origin/main")) return Effect.succeed(output("3\n"));
+      if (args.includes("HEAD..upstream/main")) return Effect.succeed(output("", 128));
+      if (args.includes("rev-parse HEAD")) return Effect.succeed(output("built0\n"));
+      if (args.includes("built0..HEAD")) return Effect.succeed(output("2\n"));
+      return Effect.succeed(output(""));
+    },
+  });
+  const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    prefix: "t3-source-update-",
+    name: "source-update",
+    settings: { autoSourceUpdate: options.autoSourceUpdate ?? false },
+    // Launched chats start no turn the test reads; the adapters only let them open. A failure
+    // chat runs on the default text generation model, Codex.
+    adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+      scriptedAdapter(claude.instanceId, ClaudeProviderCapabilities),
+      scriptedAdapter(ProviderInstanceId.make("codex"), CodexProviderCapabilities),
+    ]),
+    providerRegistry: Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (real) =>
+        ProviderRegistry.ProviderRegistry.of({
+          ...real,
           getProviders: Effect.succeed(options.providers ?? [claude]),
         }),
-        Layer.mock(ProjectService.ProjectService)({
-          bootstrap: (input) => {
-            bootstraps.push(input);
-            return Effect.succeed({
-              created: true,
-              project: {
-                id: projectId,
-                title: "t3code",
-                workspaceRoot: input.workspaceRoot,
-                repositoryIdentity: null,
-                faviconPath: null,
-                scripts: [],
-                createdAt: "2026-01-01T00:00:00Z",
-                updatedAt: "2026-01-01T00:00:00Z",
-                deletedAt: null,
-                defaultModelSelection: null,
-              },
-            });
-          },
+      ),
+    ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+  });
+  const layerRegistry = Layer.effect(
+    IssueTrackerRegistry.IssueTrackerRegistry,
+    Effect.map(TaskTracker.make, (api) => IssueTrackerRegistry.fromTrackers([api])),
+  ).pipe(Layer.provide(FactoryTasks.layer));
+  const layerIssues = IssueService.layer.pipe(
+    Layer.provide(layerRegistry),
+    Layer.provideMerge(IssueTrackerBindings.layer),
+  );
+  // The checkout's project already files into the T3 task store, unless the test says it has none.
+  const layerSeed = Layer.effectDiscard(
+    Effect.gen(function* () {
+      if (options.noTracker === true) return;
+      const projects = yield* ProjectService.ProjectService;
+      const { project } = yield* projects.bootstrap({
+        commandId: CommandId.make("seed:source-project"),
+        projectId,
+        title: "t3code",
+        workspaceRoot: CHECKOUT,
+      });
+      const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+      yield* bindings.set({
+        projectId: project.id,
+        binding: { tracker: IssueTrackerKind.make(TASK_TRACKER_KIND), scope: project.id },
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+    }),
+  );
+  const layerRecorded = Layer.mergeAll(
+    Layer.effect(
+      ProjectService.ProjectService,
+      Effect.map(ProjectService.ProjectService, (real) =>
+        ProjectService.ProjectService.of({
+          ...real,
+          bootstrap: (input) =>
+            Effect.andThen(
+              Effect.sync(() => bootstraps.push(input)),
+              real.bootstrap(input),
+            ),
         }),
-        Layer.mock(ThreadLaunch.ThreadLaunchService)({
-          launch: (input) => {
-            launches.push(input);
-            return Effect.succeed({ threadId, resumed: false } as ThreadLaunch.ThreadLaunchResult);
-          },
-        }),
-        Layer.mock(IssueService.IssueService)({
-          projectScope: (id) =>
-            options.noTracker === true
-              ? Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }))
-              : Effect.succeed({
-                  projectId: id,
-                  tracker: IssueTrackerKind.make("t3"),
-                  host: "t3",
-                  scope: id,
-                }),
-          create: (input) => {
-            created.push(input);
-            return Effect.succeed({ key: "30", displayKey: "T3-30", url: "t3://tasks/30" });
-          },
-        }),
-        Layer.mock(ThreadIssueService.ThreadIssueService)({
-          link: (input) => {
-            links.push(input);
-            return Effect.succeed({ alreadyLinked: false });
-          },
-        }),
-        ServerSettings.layerTest({ autoSourceUpdate: options.autoSourceUpdate ?? false }),
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-update-" }),
-        Layer.fresh(SqlitePersistence.layerMemory),
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
       ),
     ),
-    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.effect(
+      ThreadLaunch.ThreadLaunchService,
+      Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
+        ThreadLaunch.ThreadLaunchService.of({
+          ...real,
+          launch: (input) =>
+            Effect.tap(real.launch(input), (result) =>
+              Effect.sync(() => launches.push({ input, threadId: result.threadId })),
+            ),
+        }),
+      ),
+    ),
+    Layer.effect(
+      IssueService.IssueService,
+      Effect.map(IssueService.IssueService, (real) =>
+        IssueService.IssueService.of({
+          ...real,
+          create: (input) =>
+            Effect.tap(real.create(input), (result) =>
+              Effect.sync(() => created.push({ ...input, displayKey: result.displayKey })),
+            ),
+        }),
+      ),
+    ),
+    Layer.effect(
+      ThreadIssueService.ThreadIssueService,
+      Effect.map(ThreadIssueService.ThreadIssueService, (real) =>
+        ThreadIssueService.ThreadIssueService.of({
+          ...real,
+          link: (input) =>
+            Effect.andThen(
+              Effect.sync(() => links.push(input)),
+              real.link(input),
+            ),
+        }),
+      ),
+    ),
+  ).pipe(
+    Layer.provide(ThreadIssueService.layer),
+    Layer.provideMerge(layerSeed),
+    Layer.provideMerge(layerIssues),
+    Layer.provideMerge(layerBase),
+  );
+  const layer = SourceUpdateService.layer.pipe(
+    Layer.provide(Layer.merge(layerRunner, ConfigProvider.layer(ConfigProvider.fromEnv({ env })))),
+    Layer.provideMerge(layerRecorded),
   );
   return { calls, launches, bootstraps, created, links, fetchStarted, layer };
 };
@@ -369,7 +438,7 @@ describe("SourceUpdateService", () => {
       assert.include(started, "t3code-source-update");
       assert.include(started, `--setenv=T3CODE_SOURCE_UPDATE_RUN_ID=${runId}`);
       assert.include(started, "RuntimeMaxSec=7200");
-      assert.equal(started?.at(-1), `${CHECKOUT}/scripts/self-update.sh`);
+      assert.equal(started?.at(-1), NodePath.join(CHECKOUT, "scripts", "self-update.sh"));
     }).pipe(Effect.provide(layer));
   });
 
@@ -441,13 +510,19 @@ describe("SourceUpdateService", () => {
       `;
       const service = yield* SourceUpdateService.SourceUpdateService;
       const result = yield* service.update({});
-      assert.deepEqual(result, { upstreamConflict: { projectId, threadId } });
+      assert.deepEqual("upstreamConflict" in result ? result.upstreamConflict : null, {
+        projectId,
+        threadId: launches[0]?.threadId,
+      });
       assert.isFalse(calls.some((call) => call[0] === "systemd-run" && call.includes("--unit")));
       assert.equal(bootstraps[0]?.workspaceRoot, CHECKOUT);
       assert.equal(launches.length, 1);
-      assert.equal(launches[0]?.projectId, projectId);
-      assert.equal(launches[0]?.modelSelection.instanceId, "claudeAgent");
-      assert.equal(launches[0]?.initialMessage?.text, SourceUpdateService.PULL_UPSTREAM_PROMPT);
+      assert.equal(launches[0]?.input.projectId, projectId);
+      assert.equal(launches[0]?.input.modelSelection.instanceId, "claudeAgent");
+      assert.equal(
+        launches[0]?.input.initialMessage?.text,
+        SourceUpdateService.PULL_UPSTREAM_PROMPT,
+      );
     }).pipe(Effect.provide(layer));
   });
 
@@ -509,7 +584,10 @@ describe("SourceUpdateService", () => {
           [...(starts[0] ?? [])],
           ["--setenv=T3CODE_SOURCE_UPDATE_TARGET=def5678", "RuntimeMaxSec=7200"],
         );
-        assert.equal(starts[0]?.at(-1), `${CHECKOUT}/workflow/skills/ak/update-t3/auto-deploy.sh`);
+        assert.equal(
+          starts[0]?.at(-1),
+          NodePath.join(CHECKOUT, "workflow/skills/ak/update-t3/auto-deploy.sh"),
+        );
         assert.isFalse(calls.some((call) => call.includes("merge-tree")));
         assert.equal(launches.length, 0);
       }).pipe(Effect.provide(layer));
@@ -548,12 +626,13 @@ describe("SourceUpdateService", () => {
       );
       assert.include(created[0]?.body, "error TS2322 in server.ts");
       assert.equal(launches.length, 1);
-      assert.equal(launches[0]?.title, "Automatic update to def5678 failed");
-      assert.include(launches[0]?.initialMessage?.text, "T3-30 (t3://tasks/30)");
-      assert.include(launches[0]?.initialMessage?.text, "error TS2322 in server.ts");
+      assert.equal(launches[0]?.input.title, "Automatic update to def5678 failed");
+      assert.equal(created[0]?.displayKey, "T3-1");
+      assert.include(launches[0]?.input.initialMessage?.text, "T3-1 (");
+      assert.include(launches[0]?.input.initialMessage?.text, "error TS2322 in server.ts");
       assert.deepEqual(
         links.map((link) => [link.threadId, link.displayKey]),
-        [[threadId, "T3-30"]],
+        [[launches[0]?.threadId, "T3-1"]],
       );
     }).pipe(Effect.provide(layer));
   });
@@ -567,8 +646,8 @@ describe("SourceUpdateService", () => {
       yield* failAutomaticRun(calls);
       assert.equal(created.length, 0);
       assert.equal(launches.length, 1);
-      assert.include(launches[0]?.initialMessage?.text, "No task could be filed");
-      assert.include(launches[0]?.initialMessage?.text, "error TS2322 in server.ts");
+      assert.include(launches[0]?.input.initialMessage?.text, "No task could be filed");
+      assert.include(launches[0]?.input.initialMessage?.text, "error TS2322 in server.ts");
       assert.deepEqual(links, []);
     }).pipe(Effect.provide(layer));
   });
@@ -586,7 +665,7 @@ describe("SourceUpdateService", () => {
         assert.equal(created.length, 1);
         assert.equal(launches.length, 1);
         assert.include(
-          launches[0]?.initialMessage?.text,
+          launches[0]?.input.initialMessage?.text,
           "Could not start auto-deploy.sh: Failed to find executable /src/t3code/auto-deploy.sh",
         );
         const config = yield* ServerConfig.ServerConfig;

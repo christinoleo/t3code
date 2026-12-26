@@ -1,9 +1,11 @@
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import {
-  CommandId,
-  DEFAULT_MODEL_BY_PROVIDER,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  ProjectId,
   ProviderDriverKind,
+  defaultInstanceIdForDriver,
+} from "@t3tools/contracts/providerInstance";
+import {
   ServerSourceUpdateError,
   type ServerProvider,
   type ServerRunSourceUpdateInput,
@@ -11,8 +13,7 @@ import {
   type ServerSourceUpdateMachineResult,
   type ServerSourceUpdateResult,
   type ServerSourceUpdateStatus,
-  defaultInstanceIdForDriver,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Clock from "effect/Clock";
