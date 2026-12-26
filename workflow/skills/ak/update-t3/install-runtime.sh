@@ -35,7 +35,10 @@ if [[ ! -x "$root/$version/t3" ]]; then
   trap 'rm -rf "$tmp"' EXIT
   "${low[@]}" tar -xzf "$archive" -C "$tmp"
   rm -rf "$root/$version"
-  mv "$tmp/$name" "$root/$version"
+  # The archive's one top-level folder is t3-<commit>-<key> or, since the upstream CLI build, t3-<key>.
+  top=("$tmp"/*/)
+  [[ ${#top[@]} -eq 1 && -x "${top[0]}t3" ]] || fail "$name does not hold one folder with t3 in it"
+  mv "${top[0]%/}" "$root/$version"
 fi
 
 previous="$(readlink "$root/current" 2>/dev/null || true)"
