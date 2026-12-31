@@ -18,7 +18,7 @@ import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
-import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
+import { ThreadDetailsWorkflowRuns } from "./ThreadDetailsWorkflowRuns";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
@@ -331,7 +331,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                 />
-                <WorkflowRunsAbout item={{ subject: props.threadId }} />
+                <ThreadDetailsWorkflowRuns threadRef={activeThreadRef} />
               </>
             ) : null,
           relationships:
