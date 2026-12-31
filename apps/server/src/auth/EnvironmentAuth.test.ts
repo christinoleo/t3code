@@ -303,7 +303,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const { sessionId } = yield* sessions.verify(paired.access_token);
         const pairedAt = (yield* DateTime.now).epochMilliseconds;
         // Listed for the whole renewal window, so an idle device can still be revoked.
-        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 30 * 24 * 60 * 60 * 1000);
+        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 3650 * 24 * 60 * 60 * 1000);
 
         yield* TestClock.adjust("20 days");
         const replay = new EnvironmentAuth.ServerAuthInvalidCredentialError({
@@ -313,7 +313,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           .renewAccessToken(paired.access_token, key.thumbprint, Effect.fail(replay))
           .pipe(Effect.flip);
         expect(rejected).toBe(replay);
-        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 30 * 24 * 60 * 60 * 1000);
+        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 3650 * 24 * 60 * 60 * 1000);
 
         const renewed = yield* serverAuth.renewAccessToken(
           paired.access_token,
@@ -323,7 +323,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         expect(renewed.scope).toBe("orchestration:read");
         const verified = yield* sessions.verify(renewed.access_token);
         expect(verified.sessionId).toBe(sessionId);
-        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 50 * 24 * 60 * 60 * 1000);
+        expect(yield* sessionExpiry(sessionId)).toBe(pairedAt + 3670 * 24 * 60 * 60 * 1000);
 
         const refused = (token: string, thumbprint: string) =>
           serverAuth
@@ -362,13 +362,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           credentialFailureReason: "session_revoked",
         });
 
-        // Idle past the window, the device pairs again.
+        // A month idle, a paired device and a paired browser are still signed in.
         const idle = yield* pair(key.thumbprint);
+        const browserCode = yield* serverAuth.issuePairingCredential();
+        const browser = yield* serverAuth.createBrowserSession(
+          browserCode.credential,
+          requestMetadata,
+        );
         yield* TestClock.adjust("31 days");
-        expect(yield* refused(idle.access_token, key.thumbprint)).toMatchObject({
-          _tag: "ServerAuthInvalidCredentialError",
-          credentialFailureReason: "session_expired",
-        });
+        yield* serverAuth.renewAccessToken(idle.access_token, key.thumbprint, Effect.void);
+        yield* serverAuth.authenticateHttpRequest(
+          makeCookieRequest(sessions.cookieName, browser.sessionToken),
+        );
         expect(
           yield* serverAuth
             .authenticateHttpRequest(makeBearerRequest(bearer.access_token))

@@ -97,9 +97,11 @@ const MCP_CLIENT_SESSION_TTL = Duration.days(30);
 const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 
 // A device pairing with its DPoP key renews the session itself, so the token can be short and
-// the device stays signed in while used. One idle for the whole window pairs again.
+// the device stays signed in.
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
-const RENEWABLE_SESSION_WINDOW = Duration.days(30);
+// Fork: a paired device stays paired until someone revokes it (upstream: 30 days). Browsers still
+// drop a cookie about 400 days after it was set.
+const PAIRED_DEVICE_SESSION_TTL = Duration.days(3650);
 const PAIRING_LINK_SUBJECT = "one-time-token";
 
 export interface McpClientSession {
@@ -1075,6 +1077,7 @@ export const make = Effect.gen(function* () {
           method: "browser-session-cookie",
           subject: grant.subject,
           scopes: grant.scopes,
+          ...(grant.subject === PAIRING_LINK_SUBJECT ? { ttl: PAIRED_DEVICE_SESSION_TTL } : {}),
           ...(previousSession?.method === "browser-session-cookie"
             ? { replaceSessionId: previousSession.sessionId }
             : {}),
@@ -1180,7 +1183,7 @@ export const make = Effect.gen(function* () {
       .renew(accessToken, {
         proofKeyThumbprint,
         ttl: RENEWABLE_ACCESS_TOKEN_TTL,
-        renewalWindow: RENEWABLE_SESSION_WINDOW,
+        renewalWindow: PAIRED_DEVICE_SESSION_TTL,
         consumeProof,
       })
       .pipe(
@@ -1239,7 +1242,7 @@ export const make = Effect.gen(function* () {
                         ttl: renewable ? RENEWABLE_ACCESS_TOKEN_TTL : Duration.hours(1),
                       }
                     : {}),
-                  ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
+                  ...(renewable ? { renewalWindow: PAIRED_DEVICE_SESSION_TTL } : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                   client: {
                     ...requestMetadata,
